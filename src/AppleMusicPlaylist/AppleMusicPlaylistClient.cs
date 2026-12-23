@@ -105,11 +105,11 @@ public sealed class AppleMusicPlaylistClient : IDisposable
         var token = await GetDeveloperTokenAsync(null, cancellationToken).ConfigureAwait(false);
 
         var result = new List<LibraryPlaylist>();
-        string? next = "/v1/me/library/playlists?limit=100";
+        string? next = "/v1/me/library/playlists";
         for (var guard = 0; next is not null; guard++)
         {
             if (guard > 1000) throw new AppleMusicScrapeException("Paging did not terminate.");
-            var json = await GetLibraryAsync(next, token, musicUserToken, cancellationToken).ConfigureAwait(false);
+            var json = await GetLibraryAsync(next, token, musicUserToken, cancellationToken, PageLimit).ConfigureAwait(false);
             var (page, nextPath) = PageParser.ParseLibraryPlaylists(json);
             result.AddRange(page);
             next = nextPath;
@@ -167,6 +167,8 @@ public sealed class AppleMusicPlaylistClient : IDisposable
         };
     }
 
+    private (string Name, string Value) PageLimit => ("limit", _options.PageSize.ToString(System.Globalization.CultureInfo.InvariantCulture));
+
     private string MaxTracksReason => $"Stopped at MaxTracks ({_options.MaxTracks}).";
 
     /// <summary>Takes the web player's public token from the site's JS bundle.</summary>
@@ -192,7 +194,6 @@ public sealed class AppleMusicPlaylistClient : IDisposable
     private async Task<bool> ReadPagesAsync(string firstPath, string token, string? userToken, List<PlaylistTrack> tracks, CancellationToken ct)
     {
         string? next = firstPath;
-        var limit = ("limit", _options.PageSize.ToString(System.Globalization.CultureInfo.InvariantCulture));
         var guard = 0;
         while (next is not null)
         {
@@ -201,8 +202,8 @@ public sealed class AppleMusicPlaylistClient : IDisposable
 
             // Without the include, Apple gives only the combined name of a collaboration.
             var resp = userToken is null
-                ? await GetStringAsync(ApiUrl(next, limit, ("include%5Bsongs%5D", "artists")), api: true, token, ct).ConfigureAwait(false)
-                : await GetLibraryAsync(next, token, userToken, ct, limit).ConfigureAwait(false);
+                ? await GetStringAsync(ApiUrl(next, PageLimit, ("include%5Bsongs%5D", "artists")), api: true, token, ct).ConfigureAwait(false)
+                : await GetLibraryAsync(next, token, userToken, ct, PageLimit).ConfigureAwait(false);
             var page = PageParser.ParseTracksApi(resp);
             tracks.AddRange(page.Tracks);
             next = page.NextPath;

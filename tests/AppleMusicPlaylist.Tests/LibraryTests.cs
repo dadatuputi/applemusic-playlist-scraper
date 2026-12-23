@@ -23,7 +23,7 @@ public class LibraryTests
     public async Task Lists_library_playlists_across_pages_with_user_token_header()
     {
         var h = Site()
-            .On($"{Api}/v1/me/library/playlists?limit=100", """{"next":"/v1/me/library/playlists?offset=100","data":[{"id":"p.A","type":"library-playlists","attributes":{"name":"Road Trip"}}]}""")
+            .On($"{Api}/v1/me/library/playlists", """{"next":"/v1/me/library/playlists?offset=100","data":[{"id":"p.A","type":"library-playlists","attributes":{"name":"Road Trip"}}]}""")
             .On($"{Api}/v1/me/library/playlists?offset=100", """{"data":[{"id":"p.B","type":"library-playlists","attributes":{"name":"Focus"}}]}""");
 
         var list = await Client(h).GetLibraryPlaylistsAsync(UserToken);
