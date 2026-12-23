@@ -21,7 +21,10 @@ public sealed class AppleMusicPlaylistClient : IDisposable
     private readonly AppleMusicPlaylistOptions _options;
     private readonly Func<DateTimeOffset> _clock;
 
-    /// <param name="httpClient">Optional client to reuse (not disposed by this class).</param>
+    /// <param name="httpClient">
+    /// Optional client to reuse (not disposed by this class). Turn off its handler's AllowAutoRedirect when reading
+    /// library playlists: an automatic redirect would send the user token along. This class follows page redirects itself.
+    /// </param>
     /// <param name="options">Optional settings.</param>
     public AppleMusicPlaylistClient(HttpClient? httpClient = null, AppleMusicPlaylistOptions? options = null)
         : this(httpClient, options, () => DateTimeOffset.UtcNow) { }
@@ -29,7 +32,7 @@ public sealed class AppleMusicPlaylistClient : IDisposable
     internal AppleMusicPlaylistClient(HttpClient? httpClient, AppleMusicPlaylistOptions? options, Func<DateTimeOffset> clock)
     {
         _ownsHttp = httpClient is null;
-        _http = httpClient ?? new HttpClient(new HttpClientHandler { AutomaticDecompression = System.Net.DecompressionMethods.All })
+        _http = httpClient ?? new HttpClient(new HttpClientHandler { AutomaticDecompression = System.Net.DecompressionMethods.All, AllowAutoRedirect = false })
         {
             Timeout = TimeSpan.FromSeconds(30),
         };
@@ -67,7 +70,7 @@ public sealed class AppleMusicPlaylistClient : IDisposable
                     var hitLimit = await ReadRemainingAsync(html, page.NextPath, tracks, cancellationToken).ConfigureAwait(false);
                     if (hitLimit) (cause, reason) = (TruncationCause.MaxTracks, MaxTracksReason);
                 }
-                catch (Exception e) when (e is HttpRequestException or AppleMusicScrapeException or System.Text.Json.JsonException
+                catch (Exception e) when (e is HttpRequestException or AppleMusicScrapeException
                                               || (e is TaskCanceledException && !cancellationToken.IsCancellationRequested))
                 {
                     (cause, reason) = (TruncationCause.ReadFailed, $"Could not read past track {tracks.Count}: {e.Message}");
@@ -220,23 +223,25 @@ public sealed class AppleMusicPlaylistClient : IDisposable
         catch (HttpRequestException e) when (e.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden)
         {
             // Apple gives the same answer when it refuses the web-player token, and a new user token would not help then.
-            await CheckDeveloperTokenAsync(token, ct).ConfigureAwait(false);
+            if (await IsDeveloperTokenRefusedAsync(token, ct).ConfigureAwait(false))
+                throw new AppleMusicScrapeException("Apple refused the web-player token, so the library can't be read. The user token may still be fine.", e);
             throw new AppleMusicAuthException(
                 $"Apple Music rejected the Music User Token ({(int)e.StatusCode!}). It has probably expired; sign in at music.apple.com and copy a new one.");
         }
     }
 
-    /// <summary>Makes a request that needs only the web-player token, and throws if Apple refuses that too.</summary>
-    private async Task CheckDeveloperTokenAsync(string token, CancellationToken ct)
+    /// <summary>Whether Apple also turns down a request that needs only the web-player token.</summary>
+    private async Task<bool> IsDeveloperTokenRefusedAsync(string token, CancellationToken ct)
     {
         try
         {
             await GetStringAsync(ApiUrl("/v1/storefronts/us"), api: true, token, ct).ConfigureAwait(false);
+            return false;
         }
         catch (HttpRequestException e)
         {
-            throw new AppleMusicScrapeException(
-                $"Apple rejected a library request, and the web-player token does not work without the user token either: {e.Message}", e);
+            // A server or network error says nothing about the token.
+            return (int?)e.StatusCode is >= 400 and < 500 and not 429;
         }
     }
 
@@ -255,7 +260,7 @@ public sealed class AppleMusicPlaylistClient : IDisposable
         return ApiBase + path;
     }
 
-    private async Task<string> GetStringAsync(string url, bool api, string? token, CancellationToken ct, string? userToken = null)
+    private async Task<string> GetStringAsync(string url, bool api, string? token, CancellationToken ct, string? userToken = null, int redirectsLeft = 5)
     {
         using var req = new HttpRequestMessage(HttpMethod.Get, url);
         req.Headers.TryAddWithoutValidation("User-Agent", _options.UserAgent);
@@ -274,6 +279,10 @@ public sealed class AppleMusicPlaylistClient : IDisposable
         }
 
         using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
+        // Only pages follow redirects. API requests carry tokens, which must not reach another address.
+        if (!api && redirectsLeft > 0 && (int)resp.StatusCode is >= 300 and < 400 && resp.Headers.Location is { } location
+            && new Uri(new Uri(url), location) is { Scheme: "https" } target)
+            return await GetStringAsync(target.AbsoluteUri, api, token, ct, userToken, redirectsLeft - 1).ConfigureAwait(false);
         if (!resp.IsSuccessStatusCode)
             throw new HttpRequestException($"GET {StripQuery(url)} returned {(int)resp.StatusCode} {resp.ReasonPhrase}", null, resp.StatusCode);
         return await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);

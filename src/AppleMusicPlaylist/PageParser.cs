@@ -72,6 +72,7 @@ public static partial class PageParser
             // Prefer the track-list sections; fall back to the whole document.
             var trackSections = new List<JsonElement>();
             string? name = null, curator = null;
+            var saysEmpty = false;
             foreach (var section in FindAll(root, e => e.ValueKind == JsonValueKind.Object
                                                    && e.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String
                                                    && e.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Array))
@@ -80,7 +81,7 @@ public static partial class PageParser
                 if (id.StartsWith("track-list", StringComparison.Ordinal) && !id.StartsWith("track-list-footer", StringComparison.Ordinal))
                     trackSections.Add(section);
                 else if (name is null && id.Contains("header", StringComparison.OrdinalIgnoreCase))
-                    (name, curator) = ReadHeader(section);
+                    (name, curator, saysEmpty) = ReadHeader(section);
             }
 
             var tracks = new List<PlaylistTrack>();
@@ -89,16 +90,19 @@ public static partial class PageParser
                 foreach (var song in FindAll(scope, IsSongLockup))
                     if (ToTrack(song) is { } t) tracks.Add(t);
 
-            // A changed page must not look like an empty playlist. A list of only music videos is fine.
+            // A changed page must not look like an empty playlist. An empty one says so in its header,
+            // and a list of only music videos is fine.
             var rows = trackSections.SelectMany(s => s.GetProperty("items").EnumerateArray()).ToList();
-            if (tracks.Count == 0 && (rows.Count == 0 || !rows.All(IsMusicVideo)))
-                throw new AppleMusicScrapeException("No songs found on the playlist page; it is empty or Apple changed the page.");
+            if (tracks.Count == 0 && !saysEmpty && (rows.Count == 0 || !rows.All(IsMusicVideo)))
+                throw new AppleMusicScrapeException("No songs found on the playlist page; Apple may have changed it.");
 
             var next = FindAll(root, e => e.ValueKind == JsonValueKind.Object && e.TryGetProperty("nextIntent", out _))
                 .Select(e => e.GetProperty("nextIntent"))
-                .Where(n => n.ValueKind == JsonValueKind.Object && n.TryGetProperty("url", out var u) && u.ValueKind == JsonValueKind.String)
-                .Select(n => n.GetProperty("url").GetString())
-                .FirstOrDefault(u => u is not null && u.Contains("/tracks", StringComparison.Ordinal));
+                .Where(n => n.ValueKind == JsonValueKind.Object)
+                // Without a URL there are still more songs: an empty path makes reading them fail instead of being skipped.
+                .Select(n => Str(n, "url") ?? "")
+                .OrderByDescending(u => u.Contains("/tracks", StringComparison.Ordinal))
+                .FirstOrDefault();
 
             return new PlaylistPage(name, curator, tracks, next);
         }
@@ -107,10 +111,7 @@ public static partial class PageParser
     /// <summary>Parses one response of <c>/v1/catalog/{sf}/playlists/{id}/tracks</c>.</summary>
     public static TracksApiPage ParseTracksApi(string json)
     {
-        using var doc = JsonDocument.Parse(json);
-        var root = doc.RootElement;
-        if (!root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array)
-            throw new AppleMusicScrapeException("Tracks API response has no data array.");
+        using var doc = ParseApi(json, out var data);
 
         var tracks = new List<PlaylistTrack>();
         var skipped = 0;
@@ -119,7 +120,8 @@ public static partial class PageParser
         {
             var type = Str(item, "type");
             if (type is not ("songs" or "library-songs")) { skipped++; continue; }
-            var a = item.TryGetProperty("attributes", out var attributes) ? attributes : default;
+            // Apple lists a song it no longer offers without attributes.
+            if (Prop(item, "attributes") is not { ValueKind: JsonValueKind.Object } a) { skipped++; continue; }
             var title = Str(a, "name");
             var artist = Str(a, "artistName");
             if (string.IsNullOrWhiteSpace(title) || string.IsNullOrWhiteSpace(artist)) { skipped++; unreadableSongs++; continue; }
@@ -130,26 +132,21 @@ public static partial class PageParser
         }
         if (tracks.Count == 0 && unreadableSongs > 0)
             throw new AppleMusicScrapeException("Tracks API songs have no name or artist; Apple may have changed the API.");
-        var next = root.TryGetProperty("next", out var n) && n.ValueKind == JsonValueKind.String ? n.GetString() : null;
-        return new TracksApiPage(tracks, next, skipped);
+        return new TracksApiPage(tracks, Str(doc.RootElement, "next"), skipped);
     }
 
     /// <summary>Parses one response of <c>/v1/me/library/playlists</c>.</summary>
     public static (IReadOnlyList<LibraryPlaylist> Playlists, string? NextPath) ParseLibraryPlaylists(string json)
     {
-        using var doc = JsonDocument.Parse(json);
-        var root = doc.RootElement;
-        if (!root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array)
-            throw new AppleMusicScrapeException("Library playlists response has no data array.");
+        using var doc = ParseApi(json, out var data);
         var list = new List<LibraryPlaylist>();
         foreach (var item in data.EnumerateArray())
         {
             var id = Str(item, "id");
-            var name = item.TryGetProperty("attributes", out var a) ? Str(a, "name") : null;
+            var name = Str(Prop(item, "attributes"), "name");
             if (!string.IsNullOrEmpty(id)) list.Add(new LibraryPlaylist(id, string.IsNullOrWhiteSpace(name) ? id : name));
         }
-        var next = root.TryGetProperty("next", out var n) && n.ValueKind == JsonValueKind.String ? n.GetString() : null;
-        return (list, next);
+        return (list, Str(doc.RootElement, "next"));
     }
 
     /// <summary>Finds the path of the main JS bundle (e.g. <c>/assets/index~abc123.js</c>).</summary>
@@ -176,7 +173,7 @@ public static partial class PageParser
             if (header.RootElement.ValueKind != JsonValueKind.Object || payload.RootElement.ValueKind != JsonValueKind.Object) continue;
 
             if (payload.RootElement.TryGetProperty("exp", out var exp) && exp.ValueKind == JsonValueKind.Number && exp.TryGetInt64(out var e)
-                && DateTimeOffset.FromUnixTimeSeconds(e) <= now)
+                && e <= now.ToUnixTimeSeconds())
                 continue;
 
             if (Str(header.RootElement, "kid") == "WebPlayKid") return m.Value;
@@ -199,9 +196,7 @@ public static partial class PageParser
         var artist = Str(e, "artistName") ?? FirstLinkTitle(e, "subtitleLinks");
         var album = FirstLinkTitle(e, "tertiaryLinks");
         if (string.IsNullOrWhiteSpace(title) || string.IsNullOrWhiteSpace(artist)) return null;
-        var artists = e.TryGetProperty("subtitleLinks", out var links) && links.ValueKind == JsonValueKind.Array
-            ? links.EnumerateArray().Select(l => Str(l, "title"))
-            : [];
+        var artists = Items(Prop(e, "subtitleLinks")).Select(l => Str(l, "title"));
         return new PlaylistTrack(title, artist, NullIfEmpty(album)) { Artists = Collaborators(artists) };
     }
 
@@ -210,49 +205,55 @@ public static partial class PageParser
         && e.TryGetProperty("contentDescriptor", out var cd)
         && Str(cd, "kind") == "musicVideo";
 
-    private static IReadOnlyList<string>? ApiArtists(JsonElement song)
-    {
-        if (song.TryGetProperty("relationships", out var r) && r.ValueKind == JsonValueKind.Object
-            && r.TryGetProperty("artists", out var a) && a.ValueKind == JsonValueKind.Object
-            && a.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Array)
-        {
-            var names = data.EnumerateArray()
-                .Select(x => x.ValueKind == JsonValueKind.Object && x.TryGetProperty("attributes", out var attributes) ? Str(attributes, "name") : null)
-                .ToList();
-            // Without every name the combined one is more complete.
-            if (!names.Any(string.IsNullOrWhiteSpace)) return Collaborators(names);
-        }
-        return null;
-    }
+    private static IReadOnlyList<string>? ApiArtists(JsonElement song) =>
+        Collaborators(Items(Prop(Prop(Prop(song, "relationships"), "artists"), "data")).Select(a => Str(Prop(a, "attributes"), "name")));
 
-    /// <summary>The names if there are at least two different ones, else null.</summary>
+    /// <summary>The names if there are at least two different ones, else null. Also null if one is missing: the combined name is then more complete.</summary>
     private static IReadOnlyList<string>? Collaborators(IEnumerable<string?> names)
     {
-        var list = names.OfType<string>().Where(n => !string.IsNullOrWhiteSpace(n)).Distinct().ToList();
-        return list.Count > 1 ? list : null;
+        var list = names.Distinct().ToList();
+        return list.Count > 1 && !list.Any(string.IsNullOrWhiteSpace) ? list.OfType<string>().ToList() : null;
     }
 
-    private static (string?, string?) ReadHeader(JsonElement section)
+    /// <summary>Parses an API response and gives its <c>data</c> array.</summary>
+    private static JsonDocument ParseApi(string json, out JsonElement data)
+    {
+        JsonDocument doc;
+        try { doc = JsonDocument.Parse(json); }
+        catch (JsonException e) { throw new AppleMusicScrapeException("Apple's API answered with something other than JSON.", e); }
+
+        data = Prop(doc.RootElement, "data");
+        if (data.ValueKind == JsonValueKind.Array) return doc;
+        doc.Dispose();
+        throw new AppleMusicScrapeException("Apple's API response has no data array.");
+    }
+
+    private static (string? Name, string? Curator, bool SaysEmpty) ReadHeader(JsonElement section)
     {
         foreach (var item in section.GetProperty("items").EnumerateArray())
         {
             var title = Str(item, "title");
             if (string.IsNullOrWhiteSpace(title)) continue;
             var curator = FirstLinkTitle(item, "subtitleLinks") ?? Str(item, "subtitle");
-            return (title, NullIfEmpty(curator));
+            var saysEmpty = Prop(item, "trackCount") is { ValueKind: JsonValueKind.Number } count && count.TryGetInt64(out var n) && n == 0;
+            return (title, NullIfEmpty(curator), saysEmpty);
         }
-        return (null, null);
+        return (null, null, false);
     }
 
     private static string? FirstLinkTitle(JsonElement e, string prop) =>
-        e.TryGetProperty(prop, out var links) && links.ValueKind == JsonValueKind.Array && links.GetArrayLength() > 0
-            ? Str(links[0], "title")
-            : null;
+        Str(Items(Prop(e, prop)).FirstOrDefault(), "title");
 
     private static string? Str(JsonElement e, string prop) =>
-        e.ValueKind == JsonValueKind.Object && e.TryGetProperty(prop, out var v) && v.ValueKind == JsonValueKind.String
-            ? v.GetString()
-            : null;
+        Prop(e, prop) is { ValueKind: JsonValueKind.String } v ? v.GetString() : null;
+
+    /// <summary>The property's value, or an undefined element if <paramref name="e"/> is not an object that has it.</summary>
+    private static JsonElement Prop(JsonElement e, string prop) =>
+        e.ValueKind == JsonValueKind.Object && e.TryGetProperty(prop, out var v) ? v : default;
+
+    /// <summary>The array's items, or none if <paramref name="e"/> is not an array.</summary>
+    private static IEnumerable<JsonElement> Items(JsonElement e) =>
+        e.ValueKind == JsonValueKind.Array ? e.EnumerateArray() : Enumerable.Empty<JsonElement>();
 
     private static string? NullIfEmpty(string? s) => string.IsNullOrWhiteSpace(s) ? null : s;
 

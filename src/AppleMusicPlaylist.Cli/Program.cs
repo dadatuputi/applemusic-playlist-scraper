@@ -59,7 +59,7 @@ if (argList.Count != 1) { Console.Error.WriteLine("Expected exactly one playlist
 if (!int.TryParse(minTracksText, out var minTracks)) { Console.Error.WriteLine($"--min-tracks needs a number, got '{minTracksText}'."); return 64; }
 if (format is not ("text" or "json" or "albums")) { Console.Error.WriteLine($"Unknown format '{format}'."); return 64; }
 
-HttpMessageHandler handler = new HttpClientHandler { AutomaticDecompression = System.Net.DecompressionMethods.All };
+HttpMessageHandler handler = new HttpClientHandler { AutomaticDecompression = System.Net.DecompressionMethods.All, AllowAutoRedirect = false };
 if (dumpDir is not null) handler = new DumpHandler(dumpDir, handler);
 using var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(30) };
 using var client = new AppleMusicPlaylistClient(http, new AppleMusicPlaylistOptions { FetchAllPages = !pageOnly });
@@ -111,7 +111,7 @@ sealed class DumpHandler(string dir, HttpMessageHandler inner) : DelegatingHandl
         var resp = await base.SendAsync(request, ct);
         var host = request.RequestUri!.Host;
         var path = request.RequestUri.AbsolutePath;
-        if (path.EndsWith(".js", StringComparison.Ordinal)) return resp;
+        if (path.EndsWith(".js", StringComparison.Ordinal) || (int)resp.StatusCode is >= 300 and < 400) return resp;
 
         await resp.Content.LoadIntoBufferAsync();
         // Redact anything that looks like a JWT so a token can never end up in a fixture.

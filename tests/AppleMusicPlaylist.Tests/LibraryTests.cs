@@ -116,6 +116,23 @@ public class LibraryTests
     }
 
     [Fact]
+    public async Task Apple_outage_during_the_check_does_not_hide_a_rejected_user_token()
+    {
+        var h = Site()
+            .On($"{Api}/v1/me/library/playlists", "", HttpStatusCode.Unauthorized)
+            .On($"{Api}/v1/storefronts/us", "", HttpStatusCode.ServiceUnavailable);
+        await Assert.ThrowsAsync<AppleMusicAuthException>(() => Client(h).GetLibraryPlaylistsAsync(UserToken));
+    }
+
+    [Fact]
+    public async Task User_token_is_not_sent_along_a_redirect()
+    {
+        var h = Site().Redirect($"{Api}/v1/me/library/playlists", "https://example.com/");
+        await Assert.ThrowsAsync<HttpRequestException>(() => Client(h).GetLibraryPlaylistsAsync(UserToken));
+        Assert.DoesNotContain(h.Requests, r => r.RequestUri!.Host == "example.com");
+    }
+
+    [Fact]
     public async Task Blank_user_token_is_rejected_before_any_request()
     {
         var h = Site();

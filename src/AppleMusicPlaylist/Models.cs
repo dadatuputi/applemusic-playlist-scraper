@@ -13,6 +13,7 @@ public sealed record PlaylistTrack(string Title, string ArtistName, string? Albu
     /// <summary>
     /// The credited artists of a collaboration, one by one ("A", "B" when <see cref="ArtistName"/> is
     /// "A &amp; B"). Null for a single artist, and when Apple gives only the combined name (library playlists).
+    /// Record equality compares this list by reference.
     /// </summary>
     public IReadOnlyList<string>? Artists { get; init; }
 }
