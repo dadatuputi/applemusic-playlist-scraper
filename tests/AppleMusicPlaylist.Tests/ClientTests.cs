@@ -40,6 +40,7 @@ public class ClientTests
         });
         Assert.Contains("limit=100", api[0].RequestUri!.Query);
         Assert.Contains("l=en-US", api[1].RequestUri!.Query);
+        Assert.All(api, r => Assert.Contains("include%5Bsongs%5D=artists", r.RequestUri!.AbsoluteUri));
     }
 
     [Fact]
@@ -48,6 +49,7 @@ public class ClientTests
         var pl = await Client(FullSite(bundle: "no tokens here")).GetPlaylistAsync(Url);
         Assert.Equal(299, pl.Tracks.Count);
         Assert.True(pl.Truncated);
+        Assert.Equal(TruncationCause.ReadFailed, pl.TruncationCause);
         Assert.Contains("token", pl.TruncationReason);
     }
 
@@ -58,6 +60,7 @@ public class ClientTests
         var pl = await Client(h).GetPlaylistAsync(Url);
         Assert.Equal(399, pl.Tracks.Count);
         Assert.True(pl.Truncated);
+        Assert.Equal(TruncationCause.ReadFailed, pl.TruncationCause);
         Assert.Contains("401", pl.TruncationReason);
     }
 
@@ -67,7 +70,7 @@ public class ClientTests
         var h = FullSite();
         var pl = await Client(h, new AppleMusicPlaylistOptions { FetchAllPages = false }).GetPlaylistAsync(Url);
         Assert.Equal(299, pl.Tracks.Count);
-        Assert.True(pl.Truncated);
+        Assert.Equal(TruncationCause.PagingDisabled, pl.TruncationCause);
         Assert.Single(h.Requests);
     }
 
@@ -76,7 +79,38 @@ public class ClientTests
     {
         var pl = await Client(FullSite(), new AppleMusicPlaylistOptions { MaxTracks = 350 }).GetPlaylistAsync(Url);
         Assert.Equal(350, pl.Tracks.Count);
-        Assert.True(pl.Truncated);
+        Assert.Equal(TruncationCause.MaxTracks, pl.TruncationCause);
+    }
+
+    [Theory]
+    [InlineData("\"url\"", "\"renamedUrl\"")]
+    [InlineData("/tracks?l=en-US&offset=300", "?views=songs")]
+    public async Task Unusable_paging_link_is_a_failed_read_not_the_end(string from, string to)
+    {
+        var json = Fixture.Read("synthetic-server-data.json").Replace(from, to);
+        var h = FullSite().On("https://music.apple.com/us/playlist/pl.synthetic", Fixture.WrapPage(json));
+        Assert.Equal(TruncationCause.ReadFailed, (await Client(h).GetPlaylistAsync(Url)).TruncationCause);
+    }
+
+    [Fact]
+    public async Task Follows_page_redirects_only_over_https()
+    {
+        const string page = "https://music.apple.com/us/playlist/pl.synthetic", moved = "https://music.apple.com/us/playlist/new-name/pl.synthetic";
+        var h = FullSite().Redirect(page, "/us/playlist/new-name/pl.synthetic").On(moved, Fixture.WrapPage(Fixture.Read("synthetic-server-data.json")));
+        Assert.Equal(412, (await Client(h).GetPlaylistAsync(Url)).Tracks.Count);
+
+        await Assert.ThrowsAsync<HttpRequestException>(() => Client(FullSite().Redirect(page, "http://example.com/")).GetPlaylistAsync(Url));
+        await Assert.ThrowsAsync<HttpRequestException>(() => Client(FullSite().Redirect(page, page)).GetPlaylistAsync(Url));
+    }
+
+    [Fact]
+    public async Task Paging_never_leaves_apples_api()
+    {
+        var json = Fixture.Read("synthetic-server-data.json").Replace("\"/v1/catalog", "\"@example.com/v1/catalog");
+        var h = FullSite().On("https://music.apple.com/us/playlist/pl.synthetic", Fixture.WrapPage(json));
+        var pl = await Client(h).GetPlaylistAsync(Url);
+        Assert.Equal(TruncationCause.ReadFailed, pl.TruncationCause);
+        Assert.All(h.Requests, r => Assert.Equal("music.apple.com", r.RequestUri!.Host));
     }
 
     [Fact]

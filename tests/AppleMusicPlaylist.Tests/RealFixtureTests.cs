@@ -19,7 +19,10 @@ public class RealFixtureTests
         Assert.Equal(50, page.Tracks.Count);
         Assert.Null(page.NextPath);
         Assert.Equal(new PlaylistTrack("Housewife", "Tate McRae", "Housewife - Single"), page.Tracks[0]);
-        Assert.Equal("Drake & Don Toliver", page.Tracks.Single(t => t.Title == "Solar Eclipse").ArtistName);
+        var duet = page.Tracks.Single(t => t.Title == "Solar Eclipse");
+        Assert.Equal("Drake & Don Toliver", duet.ArtistName);
+        Assert.Equal(new[] { "Drake", "Don Toliver" }, duet.Artists);
+        Assert.Equal(7, page.Tracks.Count(t => t.Artists is not null));
         Assert.All(page.Tracks, t => Assert.NotNull(t.AlbumName));
     }
 

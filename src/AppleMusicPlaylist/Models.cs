@@ -8,7 +8,31 @@ namespace AppleMusicPlaylist;
 /// The album's artist when known. Only songs read through the paging API (past the first 300) have it;
 /// songs from the HTML page leave it null. Use <c>AlbumArtistName ?? ArtistName</c> for album lookups.
 /// </param>
-public sealed record PlaylistTrack(string Title, string ArtistName, string? AlbumName, string? AlbumArtistName = null);
+public sealed record PlaylistTrack(string Title, string ArtistName, string? AlbumName, string? AlbumArtistName = null)
+{
+    /// <summary>
+    /// The credited artists of a collaboration, one by one ("A", "B" when <see cref="ArtistName"/> is
+    /// "A &amp; B"). Null for a single artist, and when Apple gives only the combined name (library playlists).
+    /// Record equality compares this list by reference.
+    /// </summary>
+    public IReadOnlyList<string>? Artists { get; init; }
+}
+
+/// <summary>Why a playlist has more tracks than were returned.</summary>
+public enum TruncationCause
+{
+    /// <summary>Nothing is missing.</summary>
+    None = 0,
+
+    /// <summary><see cref="AppleMusicPlaylistOptions.FetchAllPages"/> is off.</summary>
+    PagingDisabled,
+
+    /// <summary><see cref="AppleMusicPlaylistOptions.MaxTracks"/> was reached.</summary>
+    MaxTracks,
+
+    /// <summary>Reading past the first page failed. Trying again may give the whole playlist.</summary>
+    ReadFailed,
+}
 
 /// <summary>A public Apple Music playlist as read from music.apple.com.</summary>
 public sealed record Playlist
@@ -30,12 +54,15 @@ public sealed record Playlist
     public required IReadOnlyList<PlaylistTrack> Tracks { get; init; }
 
     /// <summary>
-    /// True when the playlist has more tracks than were returned (the page holds 300 and paging
-    /// past that failed, was disabled, or hit <see cref="AppleMusicPlaylistOptions.MaxTracks"/>).
+    /// Why the playlist has more tracks than were returned. The page holds only 300; reading past that
+    /// can fail, be disabled, or hit <see cref="AppleMusicPlaylistOptions.MaxTracks"/>.
     /// </summary>
-    public bool Truncated { get; init; }
+    public TruncationCause TruncationCause { get; init; }
 
-    /// <summary>Why <see cref="Truncated"/> is true; null otherwise.</summary>
+    /// <summary>True when the playlist has more tracks than were returned.</summary>
+    public bool Truncated => TruncationCause != TruncationCause.None;
+
+    /// <summary><see cref="TruncationCause"/> in words, with the error if there was one; null when not truncated.</summary>
     public string? TruncationReason { get; init; }
 }
 

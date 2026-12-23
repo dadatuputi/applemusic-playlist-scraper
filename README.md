@@ -26,8 +26,8 @@ foreach (PlaylistTrack t in pl.Tracks)
 | Type | Members |
 |---|---|
 | `AppleMusicPlaylistClient` | `GetPlaylistAsync(string url, CancellationToken ct = default)` → `Task<Playlist>` |
-| `Playlist` | `Id`, `Storefront`, `Name`, `Curator?`, `Url`, `Tracks`, `Truncated`, `TruncationReason?` |
-| `PlaylistTrack` | `Title`, `ArtistName`, `AlbumName?`, `AlbumArtistName?` (only for songs past 300; use `AlbumArtistName ?? ArtistName`) |
+| `Playlist` | `Id`, `Storefront`, `Name`, `Curator?`, `Url`, `Tracks`, `Truncated`, `TruncationCause`, `TruncationReason?` |
+| `PlaylistTrack` | `Title`, `ArtistName`, `AlbumName?`, `AlbumArtistName?` (only for songs past 300; use `AlbumArtistName ?? ArtistName`), `Artists?` (each artist of a collaboration) |
 | `AppleMusicPlaylistOptions` | `FetchAllPages` (true), `MaxTracks` (5000), `PageSize` (100), `UserAgent`, `Language` ("en-US") |
 | `PlaylistUrl` | `TryParse(url, out storefront, out id)` |
 
@@ -41,13 +41,14 @@ Playlist pl = await client.GetLibraryPlaylistAsync(musicUserToken, mine[0].Id);
 `musicUserToken` is the `media-user-token` of a signed-in music.apple.com session. It is a
 credential to the user's Apple account: store it like a password. The library never logs it or
 puts it in an exception. It expires after some months; Apple then answers 401/403 and the
-library throws `AppleMusicAuthException`. Library playlists are never `Truncated` except at
-`MaxTracks`, and their tracks have no `AlbumArtistName`.
+library throws `AppleMusicAuthException`. If Apple refuses the web player's own token instead, it
+throws `AppleMusicScrapeException`, since a new user token would not help. Library playlists are never `Truncated` except at
+`MaxTracks`, and their tracks have no `AlbumArtistName` or `Artists`.
 
 Errors: `ArgumentException` for a non-playlist URL, `HttpRequestException` when the page can't be
 fetched (a private or deleted playlist gives 404), `AppleMusicScrapeException` when the page no
-longer has the expected shape. Failure to read past 300 tracks does **not** throw: you get the
-first 300 with `Truncated = true` and a reason.
+longer has the expected shape or lists no songs. Failure to read past 300 tracks does **not** throw:
+you get the first 300 with `TruncationCause = ReadFailed` and a reason.
 
 Music videos and other non-song items are skipped. Duplicates are kept in playlist order.
 

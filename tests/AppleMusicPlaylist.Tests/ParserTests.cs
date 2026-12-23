@@ -52,6 +52,73 @@ public class PageParserTests
         Assert.Throws<AppleMusicScrapeException>(() => PageParser.ParsePage("<html><body>nope</body></html>"));
     }
 
+    [Theory]
+    [InlineData("\"contentDescriptor\"", "\"renamedDescriptor\"")]
+    [InlineData("\"title\"", "\"renamedTitle\"")]
+    public void Changed_page_format_throws_instead_of_reading_as_empty(string from, string to)
+    {
+        var json = Fixture.Read("synthetic-server-data.json").Replace(from, to);
+        Assert.Throws<AppleMusicScrapeException>(() => PageParser.ParseServerData(json));
+    }
+
+    [Fact]
+    public void Playlist_of_only_music_videos_reads_as_empty()
+    {
+        var json = Fixture.Read("synthetic-server-data.json").Replace("\"song\"", "\"musicVideo\"");
+        Assert.Empty(PageParser.ParseServerData(json).Tracks);
+    }
+
+    [Fact]
+    public void Playlist_that_says_it_is_empty_reads_as_empty()
+    {
+        const string page = """{"sections":[{"id":"playlist-detail-header-section","items":[{"title":"New","trackCount":COUNT}]}]}""";
+        Assert.Empty(PageParser.ParseServerData(page.Replace("COUNT", "0")).Tracks);
+        Assert.Throws<AppleMusicScrapeException>(() => PageParser.ParseServerData(page.Replace("COUNT", "12")));
+    }
+
+    [Fact]
+    public void Collaborator_without_a_name_falls_back_to_the_combined_name()
+    {
+        const string page = """
+            {"sections":[{"id":"track-list - x","items":[{"title":"S","artistName":"A, B & C","contentDescriptor":{"kind":"song"},
+             "subtitleLinks":[{"title":"A"},{"title":"B"},{}]}]}]}
+            """;
+        Assert.Null(PageParser.ParseServerData(page).Tracks[0].Artists);
+    }
+
+    [Theory]
+    [InlineData("<html>error</html>")]
+    [InlineData("[]")]
+    [InlineData("null")]
+    [InlineData("{}")]
+    public void Unexpected_api_answers_throw_scrape_exception(string body)
+    {
+        Assert.Throws<AppleMusicScrapeException>(() => PageParser.ParseTracksApi(body));
+        Assert.Throws<AppleMusicScrapeException>(() => PageParser.ParseLibraryPlaylists(body));
+    }
+
+    [Fact]
+    public void Tracks_api_reads_each_artist_of_a_collaboration()
+    {
+        static string Song(string artistName, string artists) =>
+            """{"data":[{"type":"songs","attributes":{"name":"S","artistName":"NAME"},"relationships":{"artists":{"data":[LIST]}}}]}"""
+                .Replace("NAME", artistName).Replace("LIST", artists);
+        const string a = """{"attributes":{"name":"A"}}""", b = """{"attributes":{"name":"B"}}""";
+
+        Assert.Equal(new[] { "A", "B" }, PageParser.ParseTracksApi(Song("A & B", $"{a},{b}")).Tracks[0].Artists);
+        Assert.Null(PageParser.ParseTracksApi(Song("A", a)).Tracks[0].Artists);
+        Assert.Null(PageParser.ParseTracksApi(Song("A & B & C", a + "," + b + """,{"id":"3"}""")).Tracks[0].Artists);
+    }
+
+    [Fact]
+    public void Tracks_api_with_unreadable_songs_throws()
+    {
+        Assert.Throws<AppleMusicScrapeException>(() => PageParser.ParseTracksApi("""{"data":[{"type":"songs","attributes":{"title":"S"}}]}"""));
+        Assert.Empty(PageParser.ParseTracksApi("""{"data":[{"type":"music-videos","attributes":{"name":"V"}}]}""").Tracks);
+        Assert.Empty(PageParser.ParseTracksApi("""{"data":[]}""").Tracks);
+        Assert.Empty(PageParser.ParseTracksApi("""{"data":[{"id":"1","type":"songs"}]}""").Tracks); // no longer on Apple Music
+    }
+
     [Fact]
     public void Tracks_api_page_parses_songs_and_next()
     {
@@ -80,7 +147,9 @@ public class PageParserTests
         var expired = Fixture.FakeJwt("WebPlayKid", "AMPWebPlay", now.AddDays(-1));
         var other = Fixture.FakeJwt("OtherKid", "SomeoneElse", now.AddDays(30));
         var good = Fixture.FakeJwt("WebPlayKid", "AMPWebPlay", now.AddDays(30));
-        var js = $"var a=\"{expired}\";var b='{other}';const c=\"{good}\";";
+        var milliseconds = Fixture.FakeJwt("OtherKid", "SomeoneElse", now).Split('.');
+        milliseconds[1] = Convert.ToBase64String("""{"exp":1790000000000000}"""u8).TrimEnd('=');
+        var js = $"var z=\"{string.Join('.', milliseconds)}\";var a=\"{expired}\";var b='{other}';const c=\"{good}\";";
 
         Assert.Equal(good, PageParser.FindWebPlayToken(js, now));
         Assert.Null(PageParser.FindWebPlayToken($"x=\"{expired}\";y=\"{other}\"", now));

@@ -38,6 +38,8 @@ internal sealed class FakeHandler : HttpMessageHandler
         return this;
     }
 
+    public FakeHandler Redirect(string urlPrefix, string location) => On(urlPrefix, location, HttpStatusCode.Redirect);
+
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         Requests.Add(request);
@@ -47,6 +49,7 @@ internal sealed class FakeHandler : HttpMessageHandler
         var resp = route.Prefix is null
             ? new HttpResponseMessage(HttpStatusCode.NotFound) { Content = new StringContent("") }
             : new HttpResponseMessage(route.Status) { Content = new StringContent(route.Body) };
+        if (route.Status == HttpStatusCode.Redirect) resp.Headers.Location = new Uri(route.Body, UriKind.RelativeOrAbsolute);
         return Task.FromResult(resp);
     }
 }

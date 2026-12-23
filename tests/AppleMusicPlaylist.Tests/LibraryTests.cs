@@ -23,7 +23,7 @@ public class LibraryTests
     public async Task Lists_library_playlists_across_pages_with_user_token_header()
     {
         var h = Site()
-            .On($"{Api}/v1/me/library/playlists?limit=100", """{"next":"/v1/me/library/playlists?offset=100","data":[{"id":"p.A","type":"library-playlists","attributes":{"name":"Road Trip"}}]}""")
+            .On($"{Api}/v1/me/library/playlists", """{"next":"/v1/me/library/playlists?offset=100","data":[{"id":"p.A","type":"library-playlists","attributes":{"name":"Road Trip"}}]}""")
             .On($"{Api}/v1/me/library/playlists?offset=100", """{"data":[{"id":"p.B","type":"library-playlists","attributes":{"name":"Focus"}}]}""");
 
         var list = await Client(h).GetLibraryPlaylistsAsync(UserToken);
@@ -45,11 +45,13 @@ public class LibraryTests
     {
         var h = Site()
             .On($"{Api}/v1/me/library/playlists/p.A", """{"data":[{"id":"p.A","type":"library-playlists","attributes":{"name":"Road Trip"}}]}""")
-            .On($"{Api}/v1/me/library/playlists/p.A/tracks?limit=100", Songs(0, 100, "/v1/me/library/playlists/p.A/tracks?offset=100"))
+            .On($"{Api}/v1/me/library/playlists/p.A/tracks", Songs(0, 100, "/v1/me/library/playlists/p.A/tracks?offset=100"))
             .On($"{Api}/v1/me/library/playlists/p.A/tracks?offset=100", Songs(100, 7, null));
 
         var pl = await Client(h).GetLibraryPlaylistAsync(UserToken, "p.A");
 
+        Assert.Equal("?l=en-US", h.Requests.Single(r => r.RequestUri!.AbsolutePath.EndsWith("/p.A")).RequestUri!.Query);
+        Assert.Contains("limit=100", h.Requests[^1].RequestUri!.Query);
         Assert.Equal("Road Trip", pl.Name);
         Assert.Equal("p.A", pl.Id);
         Assert.Equal(107, pl.Tracks.Count);
@@ -63,7 +65,7 @@ public class LibraryTests
     {
         var h = Site()
             .On($"{Api}/v1/me/library/playlists/p.A", """{"data":[{"id":"p.A","attributes":{"name":"Big"}}]}""")
-            .On($"{Api}/v1/me/library/playlists/p.A/tracks?limit=100", Songs(0, 100, "/v1/me/library/playlists/p.A/tracks?offset=100"))
+            .On($"{Api}/v1/me/library/playlists/p.A/tracks", Songs(0, 100, "/v1/me/library/playlists/p.A/tracks?offset=100"))
             .On($"{Api}/v1/me/library/playlists/p.A/tracks?offset=100", Songs(100, 100, null));
 
         var pl = await Client(h, new AppleMusicPlaylistOptions { MaxTracks = 150 }).GetLibraryPlaylistAsync(UserToken, "p.A");
@@ -95,10 +97,39 @@ public class LibraryTests
     [InlineData(HttpStatusCode.Forbidden)]
     public async Task Rejected_user_token_throws_auth_exception_without_the_token(HttpStatusCode status)
     {
-        var h = Site().On($"{Api}/v1/me/library/playlists", "", status);
+        var h = Site().On($"{Api}/v1/me/library/playlists", "", status).On($"{Api}/v1/storefronts/us", "{}");
         var e = await Assert.ThrowsAsync<AppleMusicAuthException>(() => Client(h).GetLibraryPlaylistsAsync(UserToken));
         Assert.DoesNotContain(UserToken, e.ToString());
         Assert.Contains(((int)status).ToString(), e.Message);
+    }
+
+    [Fact]
+    public async Task Refused_web_player_token_is_not_blamed_on_the_user_token()
+    {
+        var h = Site()
+            .On($"{Api}/v1/me/library/playlists", "", HttpStatusCode.Unauthorized)
+            .On($"{Api}/v1/storefronts/us", "", HttpStatusCode.Unauthorized);
+        var e = await Assert.ThrowsAsync<AppleMusicScrapeException>(() => Client(h).GetLibraryPlaylistsAsync(UserToken));
+        Assert.Contains("web-player token", e.Message);
+        Assert.DoesNotContain(UserToken, e.ToString());
+        Assert.False(h.Requests.Single(r => r.RequestUri!.AbsolutePath == "/v1/storefronts/us").Headers.Contains("media-user-token"));
+    }
+
+    [Fact]
+    public async Task Apple_outage_during_the_check_does_not_hide_a_rejected_user_token()
+    {
+        var h = Site()
+            .On($"{Api}/v1/me/library/playlists", "", HttpStatusCode.Unauthorized)
+            .On($"{Api}/v1/storefronts/us", "", HttpStatusCode.ServiceUnavailable);
+        await Assert.ThrowsAsync<AppleMusicAuthException>(() => Client(h).GetLibraryPlaylistsAsync(UserToken));
+    }
+
+    [Fact]
+    public async Task User_token_is_not_sent_along_a_redirect()
+    {
+        var h = Site().Redirect($"{Api}/v1/me/library/playlists", "https://example.com/");
+        await Assert.ThrowsAsync<HttpRequestException>(() => Client(h).GetLibraryPlaylistsAsync(UserToken));
+        Assert.DoesNotContain(h.Requests, r => r.RequestUri!.Host == "example.com");
     }
 
     [Fact]
