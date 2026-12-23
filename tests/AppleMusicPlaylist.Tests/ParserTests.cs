@@ -117,6 +117,9 @@ public class PageParserTests
         Assert.Empty(PageParser.ParseTracksApi("""{"data":[{"type":"music-videos","attributes":{"name":"V"}}]}""").Tracks);
         Assert.Empty(PageParser.ParseTracksApi("""{"data":[]}""").Tracks);
         Assert.Empty(PageParser.ParseTracksApi("""{"data":[{"id":"1","type":"songs"}]}""").Tracks); // no longer on Apple Music
+        Assert.Empty(PageParser.ParseTracksApi("""{"data":[{"type":"songs","attributes":{"name":"S","artistName":""}}]}""").Tracks);
+        Assert.Empty(PageParser.ParseTracksApi("""{"data":[{"type":"library-songs","attributes":{"name":"Own upload"}}]}""").Tracks);
+        Assert.Throws<AppleMusicScrapeException>(() => PageParser.ParseTracksApi("""{"data":[{"type":"library-songs","attributes":{"title":"S"}}]}"""));
     }
 
     [Fact]
