@@ -124,7 +124,13 @@ public static partial class PageParser
             if (Prop(item, "attributes") is not { ValueKind: JsonValueKind.Object } a) { skipped++; continue; }
             var title = Str(a, "name");
             var artist = Str(a, "artistName");
-            if (string.IsNullOrWhiteSpace(title) || string.IsNullOrWhiteSpace(artist)) { skipped++; unreadableSongs++; continue; }
+            if (string.IsNullOrWhiteSpace(title) || string.IsNullOrWhiteSpace(artist))
+            {
+                // Blank is normal: a user's own upload may have no artist. A missing field means the format changed.
+                skipped++;
+                if (title is null || (artist is null && type == "songs")) unreadableSongs++;
+                continue;
+            }
             tracks.Add(new PlaylistTrack(title, artist, NullIfEmpty(Str(a, "albumName")), NullIfEmpty(Str(a, "albumArtistName")))
             {
                 Artists = ApiArtists(item),
