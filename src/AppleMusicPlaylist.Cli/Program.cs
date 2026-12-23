@@ -1,5 +1,6 @@
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using AppleMusicPlaylist;
 
 // applemusic-playlist <playlist-url> [options]
@@ -27,7 +28,7 @@ if (argList.Remove("--library-auth-check"))
         Console.Error.WriteLine($"OK: {e.Message}");
         return 0;
     }
-    catch (Exception e) when (e is HttpRequestException or AppleMusicScrapeException)
+    catch (Exception e) when (e is HttpRequestException or AppleMusicScrapeException or TaskCanceledException)
     {
         Console.Error.WriteLine($"FAIL: {e.Message}");
         return 2;
@@ -50,11 +51,13 @@ string? Opt(string name)
 bool Flag(string name) => argList.Remove(name);
 
 var format = Opt("--format") ?? "text";
-var minTracks = int.TryParse(Opt("--min-tracks"), out var mt) ? mt : 0;
+var minTracksText = Opt("--min-tracks") ?? "0";
 var dumpDir = Opt("--dump");
 var pageOnly = Flag("--page-only");
 var expectComplete = Flag("--expect-complete");
 if (argList.Count != 1) { Console.Error.WriteLine("Expected exactly one playlist URL."); return 64; }
+if (!int.TryParse(minTracksText, out var minTracks)) { Console.Error.WriteLine($"--min-tracks needs a number, got '{minTracksText}'."); return 64; }
+if (format is not ("text" or "json" or "albums")) { Console.Error.WriteLine($"Unknown format '{format}'."); return 64; }
 
 HttpMessageHandler handler = new HttpClientHandler { AutomaticDecompression = System.Net.DecompressionMethods.All };
 if (dumpDir is not null) handler = new DumpHandler(dumpDir, handler);
@@ -66,13 +69,13 @@ try
 {
     pl = await client.GetPlaylistAsync(argList[0]);
 }
-catch (Exception e) when (e is HttpRequestException or AppleMusicScrapeException or ArgumentException)
+catch (Exception e) when (e is HttpRequestException or AppleMusicScrapeException or ArgumentException or TaskCanceledException)
 {
     Console.Error.WriteLine($"ERROR: {e.Message}");
     return 1;
 }
 
-var jsonOpts = new JsonSerializerOptions { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+var jsonOpts = new JsonSerializerOptions { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping, Converters = { new JsonStringEnumConverter() } };
 switch (format)
 {
     case "json":
@@ -90,7 +93,7 @@ switch (format)
 
 var albums = pl.Tracks.Where(t => t.AlbumName is not null).Select(t => (t.ArtistName, t.AlbumName)).Distinct().Count();
 var withAlbum = pl.Tracks.Count == 0 ? 0 : pl.Tracks.Count(t => t.AlbumName is not null) * 100 / pl.Tracks.Count;
-Console.Error.WriteLine($"\"{pl.Name}\" ({pl.Id}, {pl.Storefront}) by {pl.Curator ?? "?"}: {pl.Tracks.Count} tracks, {albums} albums, {withAlbum}% with album, truncated={pl.Truncated}{(pl.TruncationReason is null ? "" : $" ({pl.TruncationReason})")}");
+Console.Error.WriteLine($"\"{pl.Name}\" ({pl.Id}, {pl.Storefront}) by {pl.Curator ?? "?"}: {pl.Tracks.Count} tracks, {albums} albums, {withAlbum}% with album, {pl.Tracks.Count(t => t.Artists is not null)} collaborations split ({pl.Tracks.Skip(300).Count(t => t.Artists is not null)} past track 300), truncated={pl.Truncated}{(pl.TruncationReason is null ? "" : $" ({pl.TruncationReason})")}");
 
 var failed = false;
 if (pl.Tracks.Count < minTracks) { Console.Error.WriteLine($"FAIL: expected at least {minTracks} tracks, got {pl.Tracks.Count}"); failed = true; }

@@ -52,6 +52,43 @@ public class PageParserTests
         Assert.Throws<AppleMusicScrapeException>(() => PageParser.ParsePage("<html><body>nope</body></html>"));
     }
 
+    [Theory]
+    [InlineData("\"contentDescriptor\"", "\"renamedDescriptor\"")]
+    [InlineData("\"title\"", "\"renamedTitle\"")]
+    public void Changed_page_format_throws_instead_of_reading_as_empty(string from, string to)
+    {
+        var json = Fixture.Read("synthetic-server-data.json").Replace(from, to);
+        Assert.Throws<AppleMusicScrapeException>(() => PageParser.ParseServerData(json));
+    }
+
+    [Fact]
+    public void Playlist_of_only_music_videos_reads_as_empty()
+    {
+        var json = Fixture.Read("synthetic-server-data.json").Replace("\"song\"", "\"musicVideo\"");
+        Assert.Empty(PageParser.ParseServerData(json).Tracks);
+    }
+
+    [Fact]
+    public void Tracks_api_reads_each_artist_of_a_collaboration()
+    {
+        static string Song(string artistName, string artists) =>
+            """{"data":[{"type":"songs","attributes":{"name":"S","artistName":"NAME"},"relationships":{"artists":{"data":[LIST]}}}]}"""
+                .Replace("NAME", artistName).Replace("LIST", artists);
+        const string a = """{"attributes":{"name":"A"}}""", b = """{"attributes":{"name":"B"}}""";
+
+        Assert.Equal(new[] { "A", "B" }, PageParser.ParseTracksApi(Song("A & B", $"{a},{b}")).Tracks[0].Artists);
+        Assert.Null(PageParser.ParseTracksApi(Song("A", a)).Tracks[0].Artists);
+        Assert.Null(PageParser.ParseTracksApi(Song("A & B & C", a + "," + b + """,{"id":"3"}""")).Tracks[0].Artists);
+    }
+
+    [Fact]
+    public void Tracks_api_with_unreadable_songs_throws()
+    {
+        Assert.Throws<AppleMusicScrapeException>(() => PageParser.ParseTracksApi("""{"data":[{"type":"songs","attributes":{"title":"S"}}]}"""));
+        Assert.Empty(PageParser.ParseTracksApi("""{"data":[{"type":"music-videos","attributes":{"name":"V"}}]}""").Tracks);
+        Assert.Empty(PageParser.ParseTracksApi("""{"data":[]}""").Tracks);
+    }
+
     [Fact]
     public void Tracks_api_page_parses_songs_and_next()
     {

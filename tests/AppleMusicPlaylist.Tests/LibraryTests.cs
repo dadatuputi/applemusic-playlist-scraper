@@ -95,10 +95,22 @@ public class LibraryTests
     [InlineData(HttpStatusCode.Forbidden)]
     public async Task Rejected_user_token_throws_auth_exception_without_the_token(HttpStatusCode status)
     {
-        var h = Site().On($"{Api}/v1/me/library/playlists", "", status);
+        var h = Site().On($"{Api}/v1/me/library/playlists", "", status).On($"{Api}/v1/storefronts/us", "{}");
         var e = await Assert.ThrowsAsync<AppleMusicAuthException>(() => Client(h).GetLibraryPlaylistsAsync(UserToken));
         Assert.DoesNotContain(UserToken, e.ToString());
         Assert.Contains(((int)status).ToString(), e.Message);
+    }
+
+    [Fact]
+    public async Task Refused_web_player_token_is_not_blamed_on_the_user_token()
+    {
+        var h = Site()
+            .On($"{Api}/v1/me/library/playlists", "", HttpStatusCode.Unauthorized)
+            .On($"{Api}/v1/storefronts/us", "", HttpStatusCode.Unauthorized);
+        var e = await Assert.ThrowsAsync<AppleMusicScrapeException>(() => Client(h).GetLibraryPlaylistsAsync(UserToken));
+        Assert.Contains("web-player token", e.Message);
+        Assert.DoesNotContain(UserToken, e.ToString());
+        Assert.False(h.Requests.Single(r => r.RequestUri!.AbsolutePath == "/v1/storefronts/us").Headers.Contains("media-user-token"));
     }
 
     [Fact]

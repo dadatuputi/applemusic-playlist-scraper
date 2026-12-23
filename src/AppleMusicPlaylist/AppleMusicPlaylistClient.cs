@@ -51,26 +51,26 @@ public sealed class AppleMusicPlaylistClient : IDisposable
         var page = PageParser.ParsePage(html);
 
         var tracks = new List<PlaylistTrack>(page.Tracks);
-        bool truncated = false;
+        var cause = TruncationCause.None;
         string? reason = null;
 
         if (page.NextPath is not null)
         {
             if (!_options.FetchAllPages)
             {
-                (truncated, reason) = (true, "Paging disabled; only the first page of tracks was read.");
+                (cause, reason) = (TruncationCause.PagingDisabled, "Paging disabled; only the first page of tracks was read.");
             }
             else
             {
                 try
                 {
                     var hitLimit = await ReadRemainingAsync(html, page.NextPath, tracks, cancellationToken).ConfigureAwait(false);
-                    if (hitLimit) (truncated, reason) = (true, $"Stopped at MaxTracks ({_options.MaxTracks}).");
+                    if (hitLimit) (cause, reason) = (TruncationCause.MaxTracks, MaxTracksReason);
                 }
                 catch (Exception e) when (e is HttpRequestException or AppleMusicScrapeException or System.Text.Json.JsonException
                                               || (e is TaskCanceledException && !cancellationToken.IsCancellationRequested))
                 {
-                    (truncated, reason) = (true, $"Could not read past track {tracks.Count}: {e.Message}");
+                    (cause, reason) = (TruncationCause.ReadFailed, $"Could not read past track {tracks.Count}: {e.Message}");
                 }
             }
         }
@@ -78,7 +78,7 @@ public sealed class AppleMusicPlaylistClient : IDisposable
         if (tracks.Count > _options.MaxTracks)
         {
             tracks.RemoveRange(_options.MaxTracks, tracks.Count - _options.MaxTracks);
-            (truncated, reason) = (true, $"Stopped at MaxTracks ({_options.MaxTracks}).");
+            (cause, reason) = (TruncationCause.MaxTracks, MaxTracksReason);
         }
 
         return new Playlist
@@ -89,7 +89,7 @@ public sealed class AppleMusicPlaylistClient : IDisposable
             Curator = page.Curator,
             Url = pageUrl,
             Tracks = tracks,
-            Truncated = truncated,
+            TruncationCause = cause,
             TruncationReason = reason,
         };
     }
@@ -162,10 +162,12 @@ public sealed class AppleMusicPlaylistClient : IDisposable
             Curator = null,
             Url = $"{WebBase}/library/playlist/{id}",
             Tracks = tracks,
-            Truncated = truncated,
-            TruncationReason = truncated ? $"Stopped at MaxTracks ({_options.MaxTracks})." : null,
+            TruncationCause = truncated ? TruncationCause.MaxTracks : TruncationCause.None,
+            TruncationReason = truncated ? MaxTracksReason : null,
         };
     }
+
+    private string MaxTracksReason => $"Stopped at MaxTracks ({_options.MaxTracks}).";
 
     /// <summary>Takes the web player's public token from the site's JS bundle.</summary>
     /// <param name="html">A music.apple.com page already fetched, or null to fetch one.</param>
@@ -197,7 +199,7 @@ public sealed class AppleMusicPlaylistClient : IDisposable
             if (++guard > 1000) throw new AppleMusicScrapeException("Paging did not terminate.");
 
             var resp = userToken is null
-                ? await GetStringAsync(ApiBase + WithQuery(next), api: true, token, ct).ConfigureAwait(false)
+                ? await GetStringAsync(ApiUrl(next, IncludeArtists), api: true, token, ct).ConfigureAwait(false)
                 : await GetLibraryAsync(next, token, userToken, ct).ConfigureAwait(false);
             var page = PageParser.ParseTracksApi(resp);
             tracks.AddRange(page.Tracks);
@@ -210,20 +212,41 @@ public sealed class AppleMusicPlaylistClient : IDisposable
     {
         try
         {
-            return await GetStringAsync(ApiBase + WithQuery(path), api: true, token, ct, userToken).ConfigureAwait(false);
+            return await GetStringAsync(ApiUrl(path), api: true, token, ct, userToken).ConfigureAwait(false);
         }
         catch (HttpRequestException e) when (e.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden)
         {
+            // Apple gives the same answer when it refuses the web-player token, and a new user token would not help then.
+            await CheckDeveloperTokenAsync(token, ct).ConfigureAwait(false);
             throw new AppleMusicAuthException(
                 $"Apple Music rejected the Music User Token ({(int)e.StatusCode!}). It has probably expired; sign in at music.apple.com and copy a new one.");
         }
     }
 
-    private string WithQuery(string path)
+    /// <summary>Makes a request that needs only the web-player token, and throws if Apple refuses that too.</summary>
+    private async Task CheckDeveloperTokenAsync(string token, CancellationToken ct)
     {
+        try
+        {
+            await GetStringAsync(ApiUrl("/v1/storefronts/us"), api: true, token, ct).ConfigureAwait(false);
+        }
+        catch (HttpRequestException e)
+        {
+            throw new AppleMusicScrapeException($"Apple refused the web-player token, not the user token: {e.Message}", e);
+        }
+    }
+
+    /// <summary>Asks for each song's artists one by one; without it Apple gives only the combined name.</summary>
+    private const string IncludeArtists = "include%5Bsongs%5D=artists";
+
+    private string ApiUrl(string path, string? extraQuery = null)
+    {
+        // Paths come from Apple's responses. Anything else could send the tokens to another host.
+        if (!path.StartsWith("/v1/", StringComparison.Ordinal)) throw new AppleMusicScrapeException($"Unexpected API path: {path}");
         if (!path.Contains("l=", StringComparison.Ordinal)) path += (path.Contains('?') ? "&" : "?") + "l=" + _options.Language;
         if (!path.Contains("limit=", StringComparison.Ordinal)) path += "&limit=" + _options.PageSize;
-        return path;
+        if (extraQuery is not null && !path.Contains("include", StringComparison.Ordinal)) path += "&" + extraQuery;
+        return ApiBase + path;
     }
 
     private async Task<string> GetStringAsync(string url, bool api, string? token, CancellationToken ct, string? userToken = null)
