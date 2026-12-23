@@ -140,7 +140,7 @@ public sealed class AppleMusicPlaylistClient : IDisposable
         bool truncated = false;
         try
         {
-            truncated = await ReadPagesAsync($"/v1/me/library/playlists/{id}/tracks?limit={_options.PageSize}", token, musicUserToken, tracks, cancellationToken)
+            truncated = await ReadPagesAsync($"/v1/me/library/playlists/{id}/tracks", token, musicUserToken, tracks, cancellationToken)
                 .ConfigureAwait(false);
         }
         catch (HttpRequestException e) when (e.StatusCode == System.Net.HttpStatusCode.NotFound && tracks.Count == 0)
@@ -192,15 +192,17 @@ public sealed class AppleMusicPlaylistClient : IDisposable
     private async Task<bool> ReadPagesAsync(string firstPath, string token, string? userToken, List<PlaylistTrack> tracks, CancellationToken ct)
     {
         string? next = firstPath;
+        var limit = ("limit", _options.PageSize.ToString(System.Globalization.CultureInfo.InvariantCulture));
         var guard = 0;
         while (next is not null)
         {
             if (tracks.Count >= _options.MaxTracks) return true;
             if (++guard > 1000) throw new AppleMusicScrapeException("Paging did not terminate.");
 
+            // Without the include, Apple gives only the combined name of a collaboration.
             var resp = userToken is null
-                ? await GetStringAsync(ApiUrl(next, IncludeArtists), api: true, token, ct).ConfigureAwait(false)
-                : await GetLibraryAsync(next, token, userToken, ct).ConfigureAwait(false);
+                ? await GetStringAsync(ApiUrl(next, limit, ("include%5Bsongs%5D", "artists")), api: true, token, ct).ConfigureAwait(false)
+                : await GetLibraryAsync(next, token, userToken, ct, limit).ConfigureAwait(false);
             var page = PageParser.ParseTracksApi(resp);
             tracks.AddRange(page.Tracks);
             next = page.NextPath;
@@ -208,11 +210,11 @@ public sealed class AppleMusicPlaylistClient : IDisposable
         return false;
     }
 
-    private async Task<string> GetLibraryAsync(string path, string token, string userToken, CancellationToken ct)
+    private async Task<string> GetLibraryAsync(string path, string token, string userToken, CancellationToken ct, params (string Name, string Value)[] query)
     {
         try
         {
-            return await GetStringAsync(ApiUrl(path), api: true, token, ct, userToken).ConfigureAwait(false);
+            return await GetStringAsync(ApiUrl(path, query), api: true, token, ct, userToken).ConfigureAwait(false);
         }
         catch (HttpRequestException e) when (e.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden)
         {
@@ -232,20 +234,23 @@ public sealed class AppleMusicPlaylistClient : IDisposable
         }
         catch (HttpRequestException e)
         {
-            throw new AppleMusicScrapeException($"Apple refused the web-player token, not the user token: {e.Message}", e);
+            throw new AppleMusicScrapeException(
+                $"Apple rejected a library request, and the web-player token does not work without the user token either: {e.Message}", e);
         }
     }
 
-    /// <summary>Asks for each song's artists one by one; without it Apple gives only the combined name.</summary>
-    private const string IncludeArtists = "include%5Bsongs%5D=artists";
-
-    private string ApiUrl(string path, string? extraQuery = null)
+    /// <param name="path">API path, with or without a query.</param>
+    /// <param name="query">Parameters to add unless the path already has them. Paging parameters give 400 on single resources.</param>
+    private string ApiUrl(string path, params (string Name, string Value)[] query)
     {
         // Paths come from Apple's responses. Anything else could send the tokens to another host.
         if (!path.StartsWith("/v1/", StringComparison.Ordinal)) throw new AppleMusicScrapeException($"Unexpected API path: {path}");
-        if (!path.Contains("l=", StringComparison.Ordinal)) path += (path.Contains('?') ? "&" : "?") + "l=" + _options.Language;
-        if (!path.Contains("limit=", StringComparison.Ordinal)) path += "&limit=" + _options.PageSize;
-        if (extraQuery is not null && !path.Contains("include", StringComparison.Ordinal)) path += "&" + extraQuery;
+
+        foreach (var (name, value) in query.Prepend(("l", _options.Language)))
+        {
+            if (path.Contains($"?{name}=", StringComparison.Ordinal) || path.Contains($"&{name}=", StringComparison.Ordinal)) continue;
+            path += $"{(path.Contains('?') ? '&' : '?')}{name}={value}";
+        }
         return ApiBase + path;
     }
 

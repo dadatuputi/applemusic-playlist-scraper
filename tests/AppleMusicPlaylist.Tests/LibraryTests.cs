@@ -45,11 +45,13 @@ public class LibraryTests
     {
         var h = Site()
             .On($"{Api}/v1/me/library/playlists/p.A", """{"data":[{"id":"p.A","type":"library-playlists","attributes":{"name":"Road Trip"}}]}""")
-            .On($"{Api}/v1/me/library/playlists/p.A/tracks?limit=100", Songs(0, 100, "/v1/me/library/playlists/p.A/tracks?offset=100"))
+            .On($"{Api}/v1/me/library/playlists/p.A/tracks", Songs(0, 100, "/v1/me/library/playlists/p.A/tracks?offset=100"))
             .On($"{Api}/v1/me/library/playlists/p.A/tracks?offset=100", Songs(100, 7, null));
 
         var pl = await Client(h).GetLibraryPlaylistAsync(UserToken, "p.A");
 
+        Assert.Equal("?l=en-US", h.Requests.Single(r => r.RequestUri!.AbsolutePath.EndsWith("/p.A")).RequestUri!.Query);
+        Assert.Contains("limit=100", h.Requests[^1].RequestUri!.Query);
         Assert.Equal("Road Trip", pl.Name);
         Assert.Equal("p.A", pl.Id);
         Assert.Equal(107, pl.Tracks.Count);
@@ -63,7 +65,7 @@ public class LibraryTests
     {
         var h = Site()
             .On($"{Api}/v1/me/library/playlists/p.A", """{"data":[{"id":"p.A","attributes":{"name":"Big"}}]}""")
-            .On($"{Api}/v1/me/library/playlists/p.A/tracks?limit=100", Songs(0, 100, "/v1/me/library/playlists/p.A/tracks?offset=100"))
+            .On($"{Api}/v1/me/library/playlists/p.A/tracks", Songs(0, 100, "/v1/me/library/playlists/p.A/tracks?offset=100"))
             .On($"{Api}/v1/me/library/playlists/p.A/tracks?offset=100", Songs(100, 100, null));
 
         var pl = await Client(h, new AppleMusicPlaylistOptions { MaxTracks = 150 }).GetLibraryPlaylistAsync(UserToken, "p.A");
