@@ -74,6 +74,9 @@ public class PageParserTests
         const string page = """{"sections":[{"id":"playlist-detail-header-section","items":[{"title":"New","trackCount":COUNT}]}]}""";
         Assert.Empty(PageParser.ParseServerData(page.Replace("COUNT", "0")).Tracks);
         Assert.Throws<AppleMusicScrapeException>(() => PageParser.ParseServerData(page.Replace("COUNT", "12")));
+
+        var suggestions = page.Replace("COUNT", "0").Replace("}]}]}", """}]},{"id":"suggested","items":[{"title":"S","artistName":"A","contentDescriptor":{"kind":"song"}}]}]}""");
+        Assert.Empty(PageParser.ParseServerData(suggestions).Tracks);
     }
 
     [Fact]

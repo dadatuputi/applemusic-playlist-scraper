@@ -30,6 +30,7 @@ internal sealed class FakeHandler : HttpMessageHandler
 {
     private readonly List<(string Prefix, HttpStatusCode Status, string Body)> _routes = new();
     public List<HttpRequestMessage> Requests { get; } = new();
+    public string? TimesOutOn { get; set; }
 
     public FakeHandler On(string urlPrefix, string body, HttpStatusCode status = HttpStatusCode.OK)
     {
@@ -43,6 +44,7 @@ internal sealed class FakeHandler : HttpMessageHandler
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         Requests.Add(request);
+        if (TimesOutOn is { } slow && request.RequestUri!.AbsolutePath == slow) throw new TaskCanceledException();
         var url = request.RequestUri!.ToString();
         // Longest matching prefix wins.
         var route = _routes.Where(r => url.StartsWith(r.Prefix, StringComparison.Ordinal)).OrderByDescending(r => r.Prefix.Length).FirstOrDefault();

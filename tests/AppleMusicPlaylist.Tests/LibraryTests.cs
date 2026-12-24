@@ -122,7 +122,25 @@ public class LibraryTests
             .On($"{Api}/v1/me/library/playlists", "", HttpStatusCode.Unauthorized)
             .On($"{Api}/v1/storefronts/us", "", HttpStatusCode.ServiceUnavailable);
         await Assert.ThrowsAsync<AppleMusicAuthException>(() => Client(h).GetLibraryPlaylistsAsync(UserToken));
+
+        h.TimesOutOn = "/v1/storefronts/us";
+        await Assert.ThrowsAsync<AppleMusicAuthException>(() => Client(h).GetLibraryPlaylistsAsync(UserToken));
     }
+
+    [Fact]
+    public async Task Pasted_user_token_is_trimmed_and_can_not_add_a_header()
+    {
+        var h = Site().On($"{Api}/v1/me/library/playlists", """{"data":[]}""");
+        await Client(h).GetLibraryPlaylistsAsync(UserToken + "\r\n");
+        Assert.Equal(UserToken, h.Requests[^1].Headers.GetValues("media-user-token").Single());
+
+        var e = await Assert.ThrowsAsync<ArgumentException>(() => Client(h).GetLibraryPlaylistsAsync(UserToken + "\r\nX: y"));
+        Assert.DoesNotContain(UserToken, e.ToString());
+    }
+
+    [Fact]
+    public void Negative_MaxTracks_is_refused() =>
+        Assert.Throws<ArgumentOutOfRangeException>(() => new AppleMusicPlaylistClient(options: new AppleMusicPlaylistOptions { MaxTracks = -1 }));
 
     [Fact]
     public async Task User_token_is_not_sent_along_a_redirect()

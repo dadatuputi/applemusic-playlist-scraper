@@ -37,6 +37,7 @@ public sealed class AppleMusicPlaylistClient : IDisposable
             Timeout = TimeSpan.FromSeconds(30),
         };
         _options = options ?? new AppleMusicPlaylistOptions();
+        ArgumentOutOfRangeException.ThrowIfNegative(_options.MaxTracks);
         _clock = clock;
     }
 
@@ -104,7 +105,7 @@ public sealed class AppleMusicPlaylistClient : IDisposable
     /// <exception cref="AppleMusicAuthException">Apple rejected the token (expired or revoked).</exception>
     public async Task<IReadOnlyList<LibraryPlaylist>> GetLibraryPlaylistsAsync(string musicUserToken, CancellationToken cancellationToken = default)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(musicUserToken);
+        musicUserToken = CheckToken(musicUserToken);
         var token = await GetDeveloperTokenAsync(null, cancellationToken).ConfigureAwait(false);
 
         var result = new List<LibraryPlaylist>();
@@ -131,7 +132,7 @@ public sealed class AppleMusicPlaylistClient : IDisposable
     /// <exception cref="HttpRequestException">The playlist does not exist (404).</exception>
     public async Task<Playlist> GetLibraryPlaylistAsync(string musicUserToken, string libraryPlaylistId, CancellationToken cancellationToken = default)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(musicUserToken);
+        musicUserToken = CheckToken(musicUserToken);
         ArgumentException.ThrowIfNullOrWhiteSpace(libraryPlaylistId);
         var token = await GetDeveloperTokenAsync(null, cancellationToken).ConfigureAwait(false);
         var id = Uri.EscapeDataString(libraryPlaylistId.Trim());
@@ -168,6 +169,14 @@ public sealed class AppleMusicPlaylistClient : IDisposable
             TruncationCause = truncated ? TruncationCause.MaxTracks : TruncationCause.None,
             TruncationReason = truncated ? MaxTracksReason : null,
         };
+    }
+
+    // A pasted token often ends in a line break, and one in the middle would start a header of its own.
+    private static string CheckToken(string musicUserToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(musicUserToken);
+        var token = musicUserToken.Trim();
+        return token.Any(char.IsControl) ? throw new ArgumentException("The token contains control characters.", nameof(musicUserToken)) : token;
     }
 
     private (string Name, string Value) PageLimit => ("limit", _options.PageSize.ToString(System.Globalization.CultureInfo.InvariantCulture));
@@ -242,6 +251,10 @@ public sealed class AppleMusicPlaylistClient : IDisposable
         {
             // A server or network error says nothing about the token.
             return (int?)e.StatusCode is >= 400 and < 500 and not 429;
+        }
+        catch (TaskCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return false; // A timeout doesn't either.
         }
     }
 
