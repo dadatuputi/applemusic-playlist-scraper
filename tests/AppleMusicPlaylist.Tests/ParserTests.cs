@@ -122,6 +122,33 @@ public class PageParserTests
         Assert.Throws<AppleMusicScrapeException>(() => PageParser.ParseTracksApi("""{"data":[{"type":"library-songs","attributes":{"title":"S"}}]}"""));
     }
 
+    [Theory]
+    [InlineData(1, 9, "", "", true)]
+    [InlineData(9, 1, null, "A", true)]
+    [InlineData(1, 9, null, "A", false)]
+    [InlineData(1, 9, "S", null, false)]
+    public void Mostly_unreadable_songs_mean_that_the_format_changed(int good, int bad, string? title, string? artist, bool ok)
+    {
+        // A null is left out of the JSON.
+        static string Field(string name, string? value) => value is null ? "" : $",\"{name}\":\"{value}\"";
+        string List(Func<string?, string?, string> song) =>
+            string.Join(",", Enumerable.Repeat(song("S", "A"), good).Concat(Enumerable.Repeat(song(title, artist), bad)));
+        var api = "{\"data\":[" + List((t, a) => "{\"type\":\"songs\",\"attributes\":{\"url\":\"u\"" + Field("name", t) + Field("artistName", a) + "}}") + "]}";
+        var page = "{\"sections\":[{\"id\":\"track-list - x\",\"items\":["
+            + List((t, a) => "{\"contentDescriptor\":{\"kind\":\"song\"}" + Field("title", t) + Field("artistName", a) + "}") + "]}]}";
+
+        if (ok)
+        {
+            Assert.Equal(good, PageParser.ParseTracksApi(api).Tracks.Count);
+            Assert.Equal(good, PageParser.ParseServerData(page).Tracks.Count);
+        }
+        else
+        {
+            Assert.Throws<AppleMusicScrapeException>(() => PageParser.ParseTracksApi(api));
+            Assert.Throws<AppleMusicScrapeException>(() => PageParser.ParseServerData(page));
+        }
+    }
+
     [Fact]
     public void Tracks_api_page_parses_songs_and_next()
     {

@@ -9,6 +9,7 @@ using AppleMusicPlaylist;
 //   --min-tracks N              exit 2 if fewer tracks were read (canary)
 //   --expect-complete           exit 2 if the result is truncated (canary)
 //   --dump DIR                  save the page's server-data JSON and API pages (fixture capture)
+// applemusic-playlist --library-auth-check   exit 2 unless Apple refuses a bad user token (canary)
 
 var argList = args.ToList();
 
@@ -36,7 +37,7 @@ if (argList.Remove("--library-auth-check"))
 }
 if (argList.Count == 0 || argList.Contains("-h") || argList.Contains("--help"))
 {
-    Console.Error.WriteLine("usage: applemusic-playlist <url> [--format text|json|albums] [--page-only] [--min-tracks N] [--expect-complete] [--dump DIR]");
+    Console.Error.WriteLine("usage: applemusic-playlist <url> [--format text|json|albums] [--page-only] [--min-tracks N] [--expect-complete] [--dump DIR]\n       applemusic-playlist --library-auth-check");
     return 64;
 }
 
