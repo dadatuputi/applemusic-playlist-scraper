@@ -48,7 +48,7 @@ throws `AppleMusicScrapeException`, since a new user token would not help. Libra
 
 Errors: `ArgumentException` for a non-playlist URL, `HttpRequestException` when the page can't be
 fetched (a private or deleted playlist gives 404), `AppleMusicScrapeException` when the page no
-longer has the expected shape or lists no songs. Failure to read past 300 tracks does **not** throw:
+longer has the expected shape, lists no songs, or most of its songs can't be read. Failure to read past 300 tracks does **not** throw:
 you get the first 300 with `TruncationCause = ReadFailed` and a reason.
 
 Music videos and other non-song items are skipped. Duplicates are kept in playlist order.

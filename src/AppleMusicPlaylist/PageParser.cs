@@ -90,7 +90,8 @@ public static partial class PageParser
             foreach (var scope in scopes)
                 foreach (var song in FindAll(scope, IsSongLockup))
                     if (ToTrack(song) is { } t) tracks.Add(t);
-                    else unreadableSongs++;
+                    // Blank is normal, as in ParseTracksApi. A missing field means the format changed.
+                    else if (Str(song, "title") is null || (Str(song, "artistName") ?? FirstLinkTitle(song, "subtitleLinks")) is null) unreadableSongs++;
 
             // A changed page must not look like an empty playlist. An empty one says so in its header,
             // and a list of only music videos is fine.
@@ -196,8 +197,7 @@ public static partial class PageParser
     private static bool IsSongLockup(JsonElement e) =>
         e.ValueKind == JsonValueKind.Object
         && e.TryGetProperty("contentDescriptor", out var cd) && cd.ValueKind == JsonValueKind.Object
-        && Str(cd, "kind") == "song"
-        && e.TryGetProperty("title", out var t) && t.ValueKind == JsonValueKind.String;
+        && Str(cd, "kind") == "song";
 
     private static PlaylistTrack? ToTrack(JsonElement e)
     {
