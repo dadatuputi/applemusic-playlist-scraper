@@ -6,15 +6,15 @@ using System.Text.RegularExpressions;
 namespace AppleMusicPlaylist;
 
 /// <summary>Result of parsing one playlist HTML page (holds at most 300 tracks).</summary>
-public sealed record PlaylistPage(string? Name, string? Curator, IReadOnlyList<PlaylistTrack> Tracks, string? NextPath);
+internal sealed record PlaylistPage(string? Name, string? Curator, IReadOnlyList<PlaylistTrack> Tracks, string? NextPath);
 
 /// <summary>Result of parsing one page of the catalog tracks API.</summary>
-public sealed record TracksApiPage(IReadOnlyList<PlaylistTrack> Tracks, string? NextPath, int SkippedItems);
+internal sealed record TracksApiPage(IReadOnlyList<PlaylistTrack> Tracks, string? NextPath, int SkippedItems);
 
 /// <summary>
 /// Pure parsing functions. No network access, so the unit tests run them on saved fixtures.
 /// </summary>
-public static partial class PageParser
+internal static partial class PageParser
 {
     [GeneratedRegex(@"<script[^>]*\bid=""serialized-server-data""[^>]*>(?<json>.*?)</script>", RegexOptions.Singleline | RegexOptions.IgnoreCase)]
     private static partial Regex ServerDataRegex();
@@ -69,7 +69,8 @@ public static partial class PageParser
         {
             var root = doc.RootElement;
 
-            // Prefer the track-list sections; fall back to the whole document.
+            // Prefer the track-list sections; fall back to the whole document unless the playlist says it is empty: any
+            // songs are then suggestions.
             var trackSections = new List<JsonElement>();
             string? name = null, curator = null;
             var saysEmpty = false;
@@ -85,7 +86,7 @@ public static partial class PageParser
             }
 
             var tracks = new List<PlaylistTrack>();
-            IEnumerable<JsonElement> scopes = trackSections.Count > 0 ? trackSections : new[] { root };
+            IEnumerable<JsonElement> scopes = trackSections.Count > 0 || saysEmpty ? trackSections : new[] { root };
             var unreadableSongs = 0;
             foreach (var scope in scopes)
                 foreach (var song in FindAll(scope, IsSongLockup))

@@ -48,7 +48,7 @@ throws `AppleMusicScrapeException`, since a new user token would not help. Libra
 
 Errors: `ArgumentException` for a non-playlist URL, `HttpRequestException` when the page can't be
 fetched (a private or deleted playlist gives 404), `AppleMusicScrapeException` when the page no
-longer has the expected shape, lists no songs, or most of its songs can't be read. Failure to read past 300 tracks does **not** throw:
+longer has the expected shape, lists no songs, or most of its songs can't be read. A timeout gives `TaskCanceledException`. Failure to read past 300 tracks does **not** throw:
 you get the first 300 with `TruncationCause = ReadFailed` and a reason.
 
 Music videos and other non-song items are skipped. Duplicates are kept in playlist order.
@@ -62,7 +62,7 @@ dotnet run --project src/AppleMusicPlaylist.Cli -- --library-auth-check
 ```
 
 Writes tracks to stdout and a one-line summary to stderr. `--min-tracks` and `--expect-complete`
-make it exit 2 on a bad result (used by the canary). `--dump` saves the page data and API
+make it exit 2 on a bad result (used by the canary). It also exits 2 when fewer than 90% of the tracks have an album. `--dump` saves the page data and API
 responses for building test fixtures, with any JWT replaced by `REDACTED.JWT.TOKEN`. `--library-auth-check`
 exits 2 unless Apple refuses a made-up user token (also used by the canary).
 

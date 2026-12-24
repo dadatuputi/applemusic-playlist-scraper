@@ -15,6 +15,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="AppleMusicPlaylist.Tests" />
+    <InternalsVisibleTo Include="applemusic-playlist" />
   </ItemGroup>
 
 </Project>
