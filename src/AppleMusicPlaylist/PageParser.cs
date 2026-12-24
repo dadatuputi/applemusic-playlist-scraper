@@ -86,15 +86,17 @@ public static partial class PageParser
 
             var tracks = new List<PlaylistTrack>();
             IEnumerable<JsonElement> scopes = trackSections.Count > 0 ? trackSections : new[] { root };
+            var unreadableSongs = 0;
             foreach (var scope in scopes)
                 foreach (var song in FindAll(scope, IsSongLockup))
                     if (ToTrack(song) is { } t) tracks.Add(t);
+                    else unreadableSongs++;
 
             // A changed page must not look like an empty playlist. An empty one says so in its header,
             // and a list of only music videos is fine.
             var rows = trackSections.SelectMany(s => s.GetProperty("items").EnumerateArray()).ToList();
-            if (tracks.Count == 0 && !saysEmpty && (rows.Count == 0 || !rows.All(IsMusicVideo)))
-                throw new AppleMusicScrapeException("No songs found on the playlist page; Apple may have changed it.");
+            if (unreadableSongs > tracks.Count || (tracks.Count == 0 && !saysEmpty && (rows.Count == 0 || !rows.All(IsMusicVideo))))
+                throw new AppleMusicScrapeException("No songs, or mostly unreadable ones, on the playlist page; Apple may have changed it.");
 
             var next = FindAll(root, e => e.ValueKind == JsonValueKind.Object && e.TryGetProperty("nextIntent", out _))
                 .Select(e => e.GetProperty("nextIntent"))
@@ -136,7 +138,8 @@ public static partial class PageParser
                 Artists = ApiArtists(item),
             });
         }
-        if (tracks.Count == 0 && unreadableSongs > 0)
+        // One odd song is no reason to fail, but most of them is.
+        if (unreadableSongs > tracks.Count)
             throw new AppleMusicScrapeException("Tracks API songs have no name or artist; Apple may have changed the API.");
         return new TracksApiPage(tracks, Str(doc.RootElement, "next"), skipped);
     }

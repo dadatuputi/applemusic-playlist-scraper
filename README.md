@@ -40,7 +40,8 @@ Playlist pl = await client.GetLibraryPlaylistAsync(musicUserToken, mine[0].Id);
 
 `musicUserToken` is the `media-user-token` of a signed-in music.apple.com session. It is a
 credential to the user's Apple account: store it like a password. The library never logs it or
-puts it in an exception. It expires after some months; Apple then answers 401/403 and the
+puts it in an exception. If you pass your own `HttpClient`, turn off its handler's `AllowAutoRedirect`, or a
+redirect would send the token along. It expires after some months; Apple then answers 401/403 and the
 library throws `AppleMusicAuthException`. If Apple refuses the web player's own token instead, it
 throws `AppleMusicScrapeException`, since a new user token would not help. Library playlists are never `Truncated` except at
 `MaxTracks`, and their tracks have no `AlbumArtistName` or `Artists`.
@@ -57,11 +58,13 @@ Music videos and other non-song items are skipped. Duplicates are kept in playli
 ```
 dotnet run --project src/AppleMusicPlaylist.Cli -- <playlist-url> [--format text|json|albums] [--page-only]
                                                   [--min-tracks N] [--expect-complete] [--dump DIR]
+dotnet run --project src/AppleMusicPlaylist.Cli -- --library-auth-check
 ```
 
 Writes tracks to stdout and a one-line summary to stderr. `--min-tracks` and `--expect-complete`
 make it exit 2 on a bad result (used by the canary). `--dump` saves the page data and API
-responses for building test fixtures, with any JWT replaced by `REDACTED.JWT.TOKEN`.
+responses for building test fixtures, with any JWT replaced by `REDACTED.JWT.TOKEN`. `--library-auth-check`
+exits 2 unless Apple refuses a made-up user token (also used by the canary).
 
 ### As a git submodule
 

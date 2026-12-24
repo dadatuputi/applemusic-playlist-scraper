@@ -122,6 +122,30 @@ public class PageParserTests
         Assert.Throws<AppleMusicScrapeException>(() => PageParser.ParseTracksApi("""{"data":[{"type":"library-songs","attributes":{"title":"S"}}]}"""));
     }
 
+    [Theory]
+    [InlineData(1, 9, false)]
+    [InlineData(9, 1, true)]
+    public void Mostly_unreadable_songs_mean_that_the_format_changed(int readable, int unreadable, bool ok)
+    {
+        static string Join(string good, string bad, int readable, int unreadable) =>
+            string.Join(",", Enumerable.Repeat(good, readable).Concat(Enumerable.Repeat(bad, unreadable)));
+        var api = """{"data":[LIST]}""".Replace("LIST", Join(
+            """{"type":"songs","attributes":{"name":"S","artistName":"A"}}""", """{"type":"songs","attributes":{"name":"S"}}""", readable, unreadable));
+        var page = """{"sections":[{"id":"track-list - x","items":[LIST]}]}""".Replace("LIST", Join(
+            """{"title":"S","artistName":"A","contentDescriptor":{"kind":"song"}}""", """{"title":"S","contentDescriptor":{"kind":"song"}}""", readable, unreadable));
+
+        if (ok)
+        {
+            Assert.Equal(readable, PageParser.ParseTracksApi(api).Tracks.Count);
+            Assert.Equal(readable, PageParser.ParseServerData(page).Tracks.Count);
+        }
+        else
+        {
+            Assert.Throws<AppleMusicScrapeException>(() => PageParser.ParseTracksApi(api));
+            Assert.Throws<AppleMusicScrapeException>(() => PageParser.ParseServerData(page));
+        }
+    }
+
     [Fact]
     public void Tracks_api_page_parses_songs_and_next()
     {
