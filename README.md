@@ -97,8 +97,9 @@ then reference `Submodules/applemusic-playlist-scraper/src/AppleMusicPlaylist/Ap
   token to Apple's `/v1/me/library` endpoints, the same calls the web player makes.
 - The official route is MusicKit / the Apple Music API, which needs a paid Apple Developer
   membership.
-- GitHub pauses scheduled workflows in a repository with no activity for 60 days. If the canary
-  stops, re-enable it from the Actions tab.
+- GitHub turns off scheduled workflows in a repository with no activity for 60 days.
+  [keepalive.yml](.github/workflows/keepalive.yml) switches the canary on again twice a month to prevent that. If the
+  canary still stops, enable it in the Actions tab.
 
 ## Develop
 
