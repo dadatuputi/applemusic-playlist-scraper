@@ -23,5 +23,6 @@ jobs:
           for workflow in canary.yml keepalive.yml; do
             path="repos/$GITHUB_REPOSITORY/actions/workflows/$workflow"
             # Leave a workflow off that the owner turned off.
-            if [ "$(gh api "$path" --jq .state)" = active ]; then gh api -X PUT "$path/enable"; fi
+            state=$(gh api "$path" --jq .state)
+            if [ "$state" = active ]; then gh api -X PUT "$path/enable"; fi
           done
