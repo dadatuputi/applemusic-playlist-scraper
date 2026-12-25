@@ -21,7 +21,7 @@ public sealed record PlaylistTrack(string Title, string ArtistName, string? Albu
 /// <summary>Why a playlist has more tracks than were returned.</summary>
 public enum TruncationCause
 {
-    /// <summary>Nothing is missing.</summary>
+    /// <summary>The playlist was read to its end.</summary>
     None = 0,
 
     /// <summary><see cref="AppleMusicPlaylistOptions.FetchAllPages"/> is off.</summary>
@@ -50,7 +50,10 @@ public sealed record Playlist
 
     public required string Url { get; init; }
 
-    /// <summary>Songs in playlist order. Music videos and other non-song items are skipped.</summary>
+    /// <summary>
+    /// Songs in playlist order. Left out without notice: music videos, songs Apple no longer offers, and those without a
+    /// title or an artist, such as some of the user's own uploads.
+    /// </summary>
     public required IReadOnlyList<PlaylistTrack> Tracks { get; init; }
 
     /// <summary>
