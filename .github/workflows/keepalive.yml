@@ -21,5 +21,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           for workflow in canary.yml keepalive.yml; do
-            gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/enable"
+            path="repos/$GITHUB_REPOSITORY/actions/workflows/$workflow"
+            # Leave a workflow off that the owner turned off.
+            if [ "$(gh api "$path" --jq .state)" = active ]; then gh api -X PUT "$path/enable"; fi
           done
