@@ -14,10 +14,9 @@ internal static class Fixture
         return $"{B64($"{{\"alg\":\"ES256\",\"typ\":\"JWT\",\"kid\":\"{kid}\"}}")}.{B64($"{{\"iss\":\"{iss}\",\"exp\":{exp.ToUnixTimeSeconds()}}}")}.ZmFrZXNpZw";
     }
 
-    public static string WrapPage(string serverDataJson, string title = "Synthetic Playlist - Playlist - Apple Music") =>
+    public static string WrapPage(string serverDataJson) =>
         $"""
-        <!DOCTYPE html><html><head><title>{title}</title>
-        <meta name="apple:title" content="Synthetic Playlist">
+        <!DOCTYPE html><html><head><title>Synthetic Playlist - Playlist - Apple Music</title>
         <script type="module" crossorigin src="/assets/index~abc123.js"></script>
         </head><body>
         <script type="application/json" id="serialized-server-data">{serverDataJson}</script>

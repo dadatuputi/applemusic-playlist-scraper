@@ -38,10 +38,9 @@ public class PageParserTests
     }
 
     [Fact]
-    public void ParsePage_reads_html_and_falls_back_to_meta_title()
+    public void ParsePage_reads_html()
     {
-        var json = Fixture.Read("synthetic-server-data.json").Replace("\"Synthetic Playlist\"", "\"\"");
-        var page = PageParser.ParsePage(Fixture.WrapPage(json));
+        var page = PageParser.ParsePage(Fixture.WrapPage(Fixture.Read("synthetic-server-data.json")));
         Assert.Equal("Synthetic Playlist", page.Name);
         Assert.Equal(299, page.Tracks.Count);
     }
@@ -77,6 +76,9 @@ public class PageParserTests
 
         var suggestions = page.Replace("COUNT", "0").Replace("}]}]}", """}]},{"id":"suggested","items":[{"title":"S","artistName":"A","contentDescriptor":{"kind":"song"}}]}]}""");
         Assert.Empty(PageParser.ParseServerData(suggestions).Tracks);
+        // The songs of another page, or of a playlist whose list has a new name.
+        Assert.Throws<AppleMusicScrapeException>(() => PageParser.ParseServerData(suggestions.Replace("0}", "12}")));
+        Assert.Throws<AppleMusicScrapeException>(() => PageParser.ParseServerData("""{"sections":[{"id":"suggested","items":[{"title":"S","artistName":"A","contentDescriptor":{"kind":"song"}}]}]}"""));
     }
 
     [Fact]
@@ -119,6 +121,8 @@ public class PageParserTests
         Assert.Throws<AppleMusicScrapeException>(() => PageParser.ParseTracksApi("""{"data":[{"type":"songs","attributes":{"title":"S"}}]}"""));
         Assert.Empty(PageParser.ParseTracksApi("""{"data":[{"type":"music-videos","attributes":{"name":"V"}}]}""").Tracks);
         Assert.Empty(PageParser.ParseTracksApi("""{"data":[]}""").Tracks);
+        Assert.Throws<AppleMusicScrapeException>(() => PageParser.ParseTracksApi("""{"data":[{"type":"library-tracks","attributes":{"name":"S","artistName":"A"}}]}"""));
+        Assert.Equal("S", PageParser.ParseTracksApi("""{"data":[{"type":"songs","attributes":{"name":"\ud83d","artistName":"A"}},{"type":"songs","attributes":{"name":"S","artistName":"A"}}]}""").Tracks.Single().Title);
         Assert.Empty(PageParser.ParseTracksApi("""{"data":[{"id":"1","type":"songs"}]}""").Tracks); // no longer on Apple Music
         Assert.Empty(PageParser.ParseTracksApi("""{"data":[{"type":"songs","attributes":{"name":"S","artistName":""}}]}""").Tracks);
         Assert.Empty(PageParser.ParseTracksApi("""{"data":[{"type":"library-songs","attributes":{"name":"Own upload"}}]}""").Tracks);
@@ -157,7 +161,6 @@ public class PageParserTests
     {
         var page = PageParser.ParseTracksApi(Fixture.Read("synthetic-api-300.json"));
         Assert.Equal(100, page.Tracks.Count);
-        Assert.Equal(1, page.SkippedItems);
         Assert.Equal(new PlaylistTrack("Paged 300", "Artist 0", "Album 0"), page.Tracks[0]);
         Assert.Equal("/v1/catalog/us/playlists/pl.synthetic/tracks?offset=400", page.NextPath);
 

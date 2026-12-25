@@ -49,9 +49,10 @@ throws `AppleMusicScrapeException`, since a new user token would not help. Libra
 Errors: `ArgumentException` for a non-playlist URL, `HttpRequestException` when the page can't be
 fetched (a private or deleted playlist gives 404), `AppleMusicScrapeException` when the page no
 longer has the expected shape, lists no songs, or most of its songs can't be read. A timeout gives `TaskCanceledException`. Failure to read past 300 tracks does **not** throw:
-you get the first 300 with `TruncationCause = ReadFailed` and a reason.
+you get the songs read until then with `TruncationCause = ReadFailed` and a reason.
 
-Music videos and other non-song items are skipped. Duplicates are kept in playlist order.
+Left out without notice: music videos, songs Apple no longer offers, and songs without a title or an artist, such as some
+of your own uploads. Duplicates are kept in playlist order.
 
 ### CLI
 
@@ -97,8 +98,9 @@ then reference `Submodules/applemusic-playlist-scraper/src/AppleMusicPlaylist/Ap
   token to Apple's `/v1/me/library` endpoints, the same calls the web player makes.
 - The official route is MusicKit / the Apple Music API, which needs a paid Apple Developer
   membership.
-- GitHub pauses scheduled workflows in a repository with no activity for 60 days. If the canary
-  stops, re-enable it from the Actions tab.
+- GitHub turns off scheduled workflows in a repository with no activity for 60 days.
+  [keepalive.yml](.github/workflows/keepalive.yml) switches the canary on again twice a month to prevent that. If the
+  canary still stops, enable it in the Actions tab.
 
 ## Develop
 

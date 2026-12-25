@@ -7,7 +7,7 @@ namespace AppleMusicPlaylist;
 /// <para>
 /// The playlist web page holds the first 300 tracks. Longer playlists are read from Apple's
 /// catalog API using the web player's own public token, taken from the site's JS bundle on each
-/// run. That API is undocumented: if it fails, the first 300 tracks are returned with
+/// run. That API is undocumented: if it fails, the tracks read until then are returned with
 /// <see cref="Playlist.Truncated"/> set.
 /// </para>
 /// </summary>

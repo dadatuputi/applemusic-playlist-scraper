@@ -1,4 +1,3 @@
-using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -9,7 +8,7 @@ namespace AppleMusicPlaylist;
 internal sealed record PlaylistPage(string? Name, string? Curator, IReadOnlyList<PlaylistTrack> Tracks, string? NextPath);
 
 /// <summary>Result of parsing one page of the catalog tracks API.</summary>
-internal sealed record TracksApiPage(IReadOnlyList<PlaylistTrack> Tracks, string? NextPath, int SkippedItems);
+internal sealed record TracksApiPage(IReadOnlyList<PlaylistTrack> Tracks, string? NextPath);
 
 /// <summary>
 /// Pure parsing functions. No network access, so the unit tests run them on saved fixtures.
@@ -18,12 +17,6 @@ internal static partial class PageParser
 {
     [GeneratedRegex(@"<script[^>]*\bid=""serialized-server-data""[^>]*>(?<json>.*?)</script>", RegexOptions.Singleline | RegexOptions.IgnoreCase)]
     private static partial Regex ServerDataRegex();
-
-    [GeneratedRegex(@"<meta\s+(?:name|property)=""(?<k>[^""]+)""\s+content=""(?<v>[^""]*)""", RegexOptions.IgnoreCase)]
-    private static partial Regex MetaRegex();
-
-    [GeneratedRegex(@"<title>(?<t>.*?)</title>", RegexOptions.Singleline | RegexOptions.IgnoreCase)]
-    private static partial Regex TitleRegex();
 
     [GeneratedRegex(@"[""'](?<p>/assets/index[^""']*\.js)[""']")]
     private static partial Regex BundleRegex();
@@ -44,13 +37,7 @@ internal static partial class PageParser
     {
         var json = ExtractServerDataJson(html)
             ?? throw new AppleMusicScrapeException("Page has no serialized-server-data script; Apple may have changed the page.");
-        var page = ParseServerData(json);
-        var meta = ReadMeta(html);
-        var name = page.Name
-                   ?? meta.GetValueOrDefault("apple:title")
-                   ?? CleanTitle(meta.GetValueOrDefault("og:title"))
-                   ?? CleanTitle(TitleRegex().Match(html) is { Success: true } t ? WebUtility.HtmlDecode(t.Groups["t"].Value) : null);
-        return page with { Name = name };
+        return ParseServerData(json);
     }
 
     /// <summary>Parses the serialized-server-data JSON on its own (what the fixtures hold).</summary>
@@ -59,18 +46,13 @@ internal static partial class PageParser
     {
         JsonDocument doc;
         try { doc = JsonDocument.Parse(json); }
-        catch (JsonException e)
-        {
-            try { doc = JsonDocument.Parse(WebUtility.HtmlDecode(json)); }
-            catch (JsonException) { throw new AppleMusicScrapeException("serialized-server-data is not valid JSON.", e); }
-        }
+        catch (JsonException e) { throw new AppleMusicScrapeException("serialized-server-data is not valid JSON.", e); }
 
         using (doc)
         {
             var root = doc.RootElement;
 
-            // Prefer the track-list sections; fall back to the whole document unless the playlist says it is empty: any
-            // songs are then suggestions.
+            // Only the track-list sections: songs elsewhere on the page are suggestions.
             var trackSections = new List<JsonElement>();
             string? name = null, curator = null;
             var saysEmpty = false;
@@ -86,9 +68,8 @@ internal static partial class PageParser
             }
 
             var tracks = new List<PlaylistTrack>();
-            IEnumerable<JsonElement> scopes = trackSections.Count > 0 || saysEmpty ? trackSections : new[] { root };
             var unreadableSongs = 0;
-            foreach (var scope in scopes)
+            foreach (var scope in trackSections)
                 foreach (var song in FindAll(scope, IsSongLockup))
                     if (ToTrack(song) is { } t) tracks.Add(t);
                     // Blank is normal, as in ParseTracksApi. A missing field means the format changed.
@@ -118,20 +99,19 @@ internal static partial class PageParser
         using var doc = ParseApi(json, out var data);
 
         var tracks = new List<PlaylistTrack>();
-        var skipped = 0;
         var unreadableSongs = 0;
         foreach (var item in data.EnumerateArray())
         {
             var type = Str(item, "type");
-            if (type is not ("songs" or "library-songs")) { skipped++; continue; }
+            if (type is "music-videos" or "library-music-videos") continue;
+            if (type is not ("songs" or "library-songs")) { unreadableSongs++; continue; }
             // Apple lists a song it no longer offers without attributes.
-            if (Prop(item, "attributes") is not { ValueKind: JsonValueKind.Object } a) { skipped++; continue; }
+            if (Prop(item, "attributes") is not { ValueKind: JsonValueKind.Object } a) continue;
             var title = Str(a, "name");
             var artist = Str(a, "artistName");
             if (string.IsNullOrWhiteSpace(title) || string.IsNullOrWhiteSpace(artist))
             {
                 // Blank is normal: a user's own upload may have no artist. A missing field means the format changed.
-                skipped++;
                 if (title is null || (artist is null && type == "songs")) unreadableSongs++;
                 continue;
             }
@@ -143,7 +123,7 @@ internal static partial class PageParser
         // One odd song is no reason to fail, but most of them is.
         if (unreadableSongs > tracks.Count)
             throw new AppleMusicScrapeException("Tracks API songs have no name or artist; Apple may have changed the API.");
-        return new TracksApiPage(tracks, Str(doc.RootElement, "next"), skipped);
+        return new TracksApiPage(tracks, Str(doc.RootElement, "next"));
     }
 
     /// <summary>Parses one response of <c>/v1/me/library/playlists</c>.</summary>
@@ -254,8 +234,11 @@ internal static partial class PageParser
     private static string? FirstLinkTitle(JsonElement e, string prop) =>
         Str(Items(Prop(e, prop)).FirstOrDefault(), "title");
 
-    private static string? Str(JsonElement e, string prop) =>
-        Prop(e, prop) is { ValueKind: JsonValueKind.String } v ? v.GetString() : null;
+    private static string? Str(JsonElement e, string prop)
+    {
+        try { return Prop(e, prop) is { ValueKind: JsonValueKind.String } v ? v.GetString() : null; }
+        catch (InvalidOperationException) { return null; } // half an emoji, which JSON can hold but a string can't
+    }
 
     /// <summary>The property's value, or an undefined element if <paramref name="e"/> is not an object that has it.</summary>
     private static JsonElement Prop(JsonElement e, string prop) =>
@@ -286,24 +269,6 @@ internal static partial class PageParser
                     break;
             }
         }
-    }
-
-    private static Dictionary<string, string> ReadMeta(string html)
-    {
-        var d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (Match m in MetaRegex().Matches(html))
-            d.TryAdd(m.Groups["k"].Value, WebUtility.HtmlDecode(m.Groups["v"].Value));
-        return d;
-    }
-
-    private static string? CleanTitle(string? t)
-    {
-        if (string.IsNullOrWhiteSpace(t)) return null;
-        t = t.Trim().TrimStart('‎');
-        // "Today's Hits - Playlist - Apple Music" -> "Today's Hits"
-        foreach (var suffix in new[] { " - Apple Music", " - Playlist" })
-            if (t.EndsWith(suffix, StringComparison.Ordinal)) t = t[..^suffix.Length];
-        return t.Trim();
     }
 
     private static JsonDocument? TryDecodeJson(string b64url)

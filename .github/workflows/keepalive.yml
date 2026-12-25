@@ -1,0 +1,28 @@
+name: Keep the scheduled checks on
+
+# GitHub turns off scheduled workflows in a public repo after 60 days without activity, and the daily check of Apple's site would stop unnoticed.
+# Switching them on again twice a month, before they are off, is what the published "keepalive" actions do too. It takes one
+# call, so nobody else's code gets write access here. GitHub doesn't document that this restarts its 60 days. If it stops
+# working, GitHub mails the owner before it turns a workflow off.
+on:
+  schedule:
+    - cron: "41 13 1,15 * *" # twice a month, so one missed run does no harm
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  enable:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write # to enable workflows
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for workflow in canary.yml keepalive.yml; do
+            path="repos/$GITHUB_REPOSITORY/actions/workflows/$workflow"
+            # Leave a workflow off that the owner turned off.
+            state=$(gh api "$path" --jq .state)
+            if [ "$state" = active ]; then gh api -X PUT "$path/enable"; fi
+          done
