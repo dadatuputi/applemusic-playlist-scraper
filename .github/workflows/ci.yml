@@ -4,8 +4,7 @@ on:
   push:
     branches: [main]
     paths-ignore: ["**.md", LICENSE]
-  pull_request:
-    paths-ignore: ["**.md", LICENSE]
+  pull_request: # Every one: a required check that never runs blocks the merge.
   workflow_dispatch:
 
 permissions:
